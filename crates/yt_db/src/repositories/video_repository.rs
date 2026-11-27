@@ -257,11 +257,25 @@ impl VideoRepository {
     }
 
     pub async fn toggle_favorite(&self, id: &str) -> DbResult<Video> {
-        let existing = self.get_by_id(id).await?.ok_or_else(|| DbError::NotFound {
+        let row = sqlx::query_as::<_, VideoRow>(
+            r#"
+            UPDATE videos
+            SET is_favorite = CASE WHEN is_favorite = 0 THEN 1 ELSE 0 END
+            WHERE id = ?1
+            RETURNING
+                id, url, title, channel_title, thumbnail_url,
+                local_thumb_path, duration, is_favorite, folder_id, notes, created_at
+            "#,
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| DbError::NotFound {
             entity: "video",
             identifier: id.to_string(),
         })?;
-        self.set_favorite(id, !existing.is_favorite).await
+
+        Ok(row.into())
     }
 
     pub async fn move_to_folder(&self, id: &str, folder_id: Option<i64>) -> DbResult<Video> {
