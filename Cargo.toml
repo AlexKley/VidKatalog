@@ -12,11 +12,14 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+dirs = "6"
+dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+url = "2"
 yt-core = { path = "crates/yt_core" }
 yt-db = { path = "crates/yt_db" }
-

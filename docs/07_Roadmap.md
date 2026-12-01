@@ -6,9 +6,9 @@
 - [x] Implementar testes unitários para CRUD de pastas e vídeos.
 
 ## Fase 2: Integração YouTube (`yt_core`)
-- [ ] Implementar parser de URLs do YouTube (extração de `video_id`).
-- [ ] Implementar busca via YouTube Data API v3 e fallback via oEmbed.
-- [ ] Implementar download e cache local de thumbnails.
+- [x] Implementar parser de URLs do YouTube (extração de `video_id`).
+- [x] Implementar busca via YouTube Data API v3 e fallback via oEmbed.
+- [x] Implementar download e cache local de thumbnails.
 
 ## Fase 3: Interface Gráfica Base (`yt_gui`)
 - [ ] Implementar layout principal com Sidebar de pastas e área de conteúdo seguindo `docs/06_Design_System.md`.

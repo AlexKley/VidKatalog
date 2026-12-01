@@ -125,6 +125,37 @@ pub enum VideoFilter {
     Folder(i64),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YouTubeVideoMetadata {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub channel_title: String,
+    pub thumbnail_url: Option<String>,
+    pub duration: Option<String>,
+}
+
+impl YouTubeVideoMetadata {
+    pub fn into_new_video(
+        self,
+        folder_id: Option<i64>,
+        local_thumb_path: Option<String>,
+    ) -> NewVideo {
+        NewVideo {
+            id: self.id,
+            url: self.url,
+            title: self.title,
+            channel_title: self.channel_title,
+            thumbnail_url: self.thumbnail_url,
+            local_thumb_path,
+            duration: self.duration,
+            is_favorite: false,
+            folder_id,
+            notes: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
