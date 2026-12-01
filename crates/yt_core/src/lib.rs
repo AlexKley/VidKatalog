@@ -1,14 +1,16 @@
 pub mod error;
 pub mod models;
+pub mod stream_resolver;
 pub mod thumbnail_cache;
 pub mod youtube_client;
 pub mod youtube_url;
 
 pub use error::{CoreError, CoreResult};
 pub use models::{
-    Folder, NewFolder, NewVideo, UpdateFolder, UpdateVideo, Video, VideoFilter,
-    YouTubeVideoMetadata,
+    normalize_tag, parse_tags_input, Channel, Folder, NewChannel, NewFolder, NewVideo,
+    UpdateFolder, UpdateVideo, Video, VideoFilter, YouTubeVideoMetadata,
 };
+pub use stream_resolver::resolve_stream_url;
 pub use thumbnail_cache::ThumbnailCache;
 pub use youtube_client::YouTubeClient;
 pub use youtube_url::{

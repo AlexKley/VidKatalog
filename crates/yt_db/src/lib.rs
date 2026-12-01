@@ -4,4 +4,4 @@ pub mod repositories;
 
 pub use db::Database;
 pub use error::{DbError, DbResult};
-pub use repositories::{FolderRepository, VideoRepository};
+pub use repositories::{ChannelRepository, FolderRepository, VideoRepository};

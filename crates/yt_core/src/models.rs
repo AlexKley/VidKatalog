@@ -66,6 +66,8 @@ pub struct Video {
     pub is_favorite: bool,
     pub folder_id: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub created_at: String,
 }
 
@@ -81,6 +83,8 @@ pub struct NewVideo {
     pub is_favorite: bool,
     pub folder_id: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl NewVideo {
@@ -101,8 +105,51 @@ impl NewVideo {
             is_favorite: false,
             folder_id: None,
             notes: None,
+            tags: Vec::new(),
         }
     }
+}
+
+pub fn normalize_tag(raw: &str) -> Option<String> {
+    let stripped = raw.trim().trim_start_matches('#').trim();
+    if stripped.is_empty() {
+        return None;
+    }
+
+    let mut normalized = String::with_capacity(stripped.len());
+    let mut last_was_dash = false;
+    for ch in stripped.chars() {
+        if ch.is_whitespace() {
+            if !last_was_dash && !normalized.is_empty() {
+                normalized.push('-');
+                last_was_dash = true;
+            }
+        } else {
+            for lower in ch.to_lowercase() {
+                normalized.push(lower);
+            }
+            last_was_dash = ch == '-';
+        }
+    }
+
+    let trimmed = normalized.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn parse_tags_input(raw: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    for piece in raw.split([',', ';']) {
+        if let Some(tag) = normalize_tag(piece) {
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+    }
+    tags
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +162,34 @@ pub struct UpdateVideo {
     pub is_favorite: Option<bool>,
     pub folder_id: Option<Option<i64>>,
     pub notes: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: i64,
+    pub name: String,
+    pub url: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewChannel {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+impl NewChannel {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: None,
+        }
+    }
+
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +227,7 @@ impl YouTubeVideoMetadata {
             is_favorite: false,
             folder_id,
             notes: None,
+            tags: Vec::new(),
         }
     }
 }
@@ -244,6 +320,7 @@ mod tests {
             is_favorite: true,
             folder_id: Some(7),
             notes: Some("Watch architecture section".to_string()),
+            tags: vec!["rust".to_string(), "iced".to_string()],
             created_at: "2026-11-27 12:05:00".to_string(),
         };
         let video_json = serde_json::to_string(&video).unwrap();
@@ -260,5 +337,20 @@ mod tests {
             let decoded: VideoFilter = serde_json::from_str(&json).unwrap();
             assert_eq!(decoded, filter);
         }
+    }
+
+    #[test]
+    fn normalizes_and_parses_tags() {
+        assert_eq!(
+            normalize_tag("  #Design Systems  ").as_deref(),
+            Some("design-systems")
+        );
+        assert_eq!(normalize_tag("RUST").as_deref(), Some("rust"));
+        assert_eq!(normalize_tag("   ###  "), None);
+
+        assert_eq!(
+            parse_tags_input("#Rust, Design Systems; rust, #iced"),
+            vec!["rust", "design-systems", "iced"]
+        );
     }
 }

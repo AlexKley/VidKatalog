@@ -27,4 +27,10 @@ pub enum CoreError {
 
     #[error("could not resolve local data directory for thumbnail cache")]
     CacheDirUnavailable,
+
+    #[error("yt-dlp não encontrado no PATH (instale com: sudo apt install yt-dlp)")]
+    YtDlpNotFound,
+
+    #[error("falha ao resolver stream do vídeo: {0}")]
+    StreamResolutionFailed(String),
 }
