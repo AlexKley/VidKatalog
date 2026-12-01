@@ -1,0 +1,18 @@
+/target
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+client_secret_*.json
+
+# Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# OS and editors
+.DS_Store
+Thumbs.db

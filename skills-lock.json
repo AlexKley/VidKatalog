@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "iced": {
+      "source": "GooseOb/iced-skill",
+      "commit": "5988efac5ec53f058ce98b9e9bd0b76be8a6501c",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "81b02974ed7ca82708ca36dea781332548719f495336f7aa72e860deaabe67a0"
+    }
+  }
+}
