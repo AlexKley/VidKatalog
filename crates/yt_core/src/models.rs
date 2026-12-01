@@ -124,3 +124,110 @@ pub enum VideoFilter {
     Unfiled,
     Folder(i64),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_folder_builder_defaults_and_chaining() {
+        let minimal = NewFolder::new("Rust");
+        assert_eq!(minimal.name, "Rust");
+        assert_eq!(minimal.parent_id, None);
+        assert_eq!(minimal.icon, None);
+        assert_eq!(minimal.position, None);
+        assert_eq!(DEFAULT_FOLDER_ICON, "folder");
+
+        let customized = NewFolder::new("Async")
+            .with_parent(42)
+            .with_icon("bolt")
+            .with_position(3);
+        assert_eq!(customized.name, "Async");
+        assert_eq!(customized.parent_id, Some(42));
+        assert_eq!(customized.icon.as_deref(), Some("bolt"));
+        assert_eq!(customized.position, Some(3));
+    }
+
+    #[test]
+    fn new_video_initializes_safe_defaults() {
+        let video = NewVideo::new(
+            "dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "Sample Video",
+            "Sample Channel",
+        );
+
+        assert_eq!(video.id, "dQw4w9WgXcQ");
+        assert_eq!(video.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        assert_eq!(video.title, "Sample Video");
+        assert_eq!(video.channel_title, "Sample Channel");
+        assert_eq!(video.thumbnail_url, None);
+        assert_eq!(video.local_thumb_path, None);
+        assert_eq!(video.duration, None);
+        assert!(!video.is_favorite);
+        assert_eq!(video.folder_id, None);
+        assert_eq!(video.notes, None);
+    }
+
+    #[test]
+    fn update_payloads_default_to_no_op() {
+        let folder_patch = UpdateFolder::default();
+        assert_eq!(folder_patch.name, None);
+        assert_eq!(folder_patch.parent_id, None);
+        assert_eq!(folder_patch.icon, None);
+        assert_eq!(folder_patch.position, None);
+
+        let video_patch = UpdateVideo::default();
+        assert_eq!(video_patch.title, None);
+        assert_eq!(video_patch.channel_title, None);
+        assert_eq!(video_patch.thumbnail_url, None);
+        assert_eq!(video_patch.local_thumb_path, None);
+        assert_eq!(video_patch.duration, None);
+        assert_eq!(video_patch.is_favorite, None);
+        assert_eq!(video_patch.folder_id, None);
+        assert_eq!(video_patch.notes, None);
+    }
+
+    #[test]
+    fn domain_models_roundtrip_json() {
+        let folder = Folder {
+            id: 7,
+            name: "Architecture".to_string(),
+            parent_id: Some(1),
+            icon: "layers".to_string(),
+            position: 2,
+            created_at: "2026-11-27 12:00:00".to_string(),
+        };
+        let folder_json = serde_json::to_string(&folder).unwrap();
+        let decoded_folder: Folder = serde_json::from_str(&folder_json).unwrap();
+        assert_eq!(decoded_folder, folder);
+
+        let video = Video {
+            id: "abc12345678".to_string(),
+            url: "https://youtu.be/abc12345678".to_string(),
+            title: "Rust Iced Deep Dive".to_string(),
+            channel_title: "Rust Lab".to_string(),
+            thumbnail_url: Some("https://i.ytimg.com/vi/abc12345678/hqdefault.jpg".to_string()),
+            local_thumb_path: Some("/cache/abc12345678.jpg".to_string()),
+            duration: Some("18:45".to_string()),
+            is_favorite: true,
+            folder_id: Some(7),
+            notes: Some("Watch architecture section".to_string()),
+            created_at: "2026-11-27 12:05:00".to_string(),
+        };
+        let video_json = serde_json::to_string(&video).unwrap();
+        let decoded_video: Video = serde_json::from_str(&video_json).unwrap();
+        assert_eq!(decoded_video, video);
+
+        for filter in [
+            VideoFilter::All,
+            VideoFilter::Favorites,
+            VideoFilter::Unfiled,
+            VideoFilter::Folder(99),
+        ] {
+            let json = serde_json::to_string(&filter).unwrap();
+            let decoded: VideoFilter = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, filter);
+        }
+    }
+}

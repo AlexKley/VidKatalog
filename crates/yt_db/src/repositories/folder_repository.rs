@@ -156,7 +156,15 @@ impl FolderRepository {
                     "folder cannot be its own parent".to_string(),
                 ));
             }
-            Some(new_parent) => new_parent,
+            Some(Some(pid)) => {
+                if self.is_descendant(id, pid).await? {
+                    return Err(DbError::InvalidInput(
+                        "folder cannot be moved into one of its descendants".to_string(),
+                    ));
+                }
+                Some(pid)
+            }
+            Some(None) => None,
             None => existing.parent_id,
         };
 
@@ -209,6 +217,26 @@ impl FolderRepository {
             .await?;
 
         Ok(count)
+    }
+
+    async fn is_descendant(&self, ancestor_id: i64, candidate_id: i64) -> DbResult<bool> {
+        let (found,): (i64,) = sqlx::query_as(
+            r#"
+            WITH RECURSIVE descendants(id) AS (
+                SELECT id FROM folders WHERE parent_id = ?1
+                UNION
+                SELECT f.id FROM folders f
+                INNER JOIN descendants d ON f.parent_id = d.id
+            )
+            SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)
+            "#,
+        )
+        .bind(ancestor_id)
+        .bind(candidate_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(found != 0)
     }
 }
 

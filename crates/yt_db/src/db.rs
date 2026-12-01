@@ -14,7 +14,12 @@ pub struct Database {
 
 impl Database {
     pub async fn connect(database_url: &str) -> DbResult<Self> {
-        let options = SqliteConnectOptions::from_str(database_url)?
+        let trimmed = database_url.trim();
+        if trimmed == ":memory:" || trimmed == "sqlite::memory:" {
+            return Self::connect_in_memory().await;
+        }
+
+        let options = SqliteConnectOptions::from_str(trimmed)?
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal);
