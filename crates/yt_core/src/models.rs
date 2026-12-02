@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_FOLDER_ICON: &str = "folder";
@@ -230,6 +232,223 @@ impl YouTubeVideoMetadata {
             tags: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AiProvider {
+    Gemini,
+    OpenAiCompatible,
+}
+
+impl AiProvider {
+    pub const ALL: [Self; 2] = [Self::Gemini, Self::OpenAiCompatible];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAiCompatible => "openai_compatible",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "gemini" | "google" => Self::Gemini,
+            _ => Self::OpenAiCompatible,
+        }
+    }
+
+    pub fn default_chat_model(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-2.5-flash",
+            Self::OpenAiCompatible => "gpt-4o-mini",
+        }
+    }
+
+    pub fn default_transcription_model(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-2.5-flash",
+            Self::OpenAiCompatible => "whisper-1",
+        }
+    }
+
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Self::OpenAiCompatible => "https://api.openai.com/v1",
+        }
+    }
+}
+
+impl fmt::Display for AiProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::Gemini => "Gemini (Google AI)",
+            Self::OpenAiCompatible => "OpenAI / Compatível (Groq, Ollama...)",
+        };
+        f.write_str(label)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiApiKey {
+    pub id: i64,
+    pub name: String,
+    pub provider: AiProvider,
+    pub api_key: String,
+    pub model: String,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+    pub is_default: bool,
+    pub created_at: String,
+}
+
+impl AiApiKey {
+    pub fn masked_key(&self) -> String {
+        let chars: Vec<char> = self.api_key.chars().collect();
+        if chars.len() <= 8 {
+            return "••••".to_string();
+        }
+        let prefix: String = chars[..4].iter().collect();
+        let suffix: String = chars[chars.len() - 4..].iter().collect();
+        format!("{prefix}••••{suffix}")
+    }
+
+    pub fn effective_base_url(&self) -> &str {
+        self.base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| self.provider.default_base_url())
+    }
+
+    pub fn effective_transcription_model(&self) -> &str {
+        self.transcription_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or_else(|| match self.provider {
+                AiProvider::Gemini => self.model.as_str(),
+                AiProvider::OpenAiCompatible => self.provider.default_transcription_model(),
+            })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAiApiKey {
+    pub name: String,
+    pub provider: AiProvider,
+    pub api_key: String,
+    pub model: Option<String>,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+    pub is_default: bool,
+}
+
+impl NewAiApiKey {
+    pub fn new(name: impl Into<String>, provider: AiProvider, api_key: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            provider,
+            api_key: api_key.into(),
+            model: None,
+            transcription_model: None,
+            base_url: None,
+            is_default: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAiApiKey {
+    pub name: String,
+    pub provider: AiProvider,
+    /// When `None` or empty, keeps the existing stored API key unchanged.
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TranscriptSource {
+    YouTubeSubtitles,
+    AiTranscription,
+    Manual,
+}
+
+impl TranscriptSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::YouTubeSubtitles => "youtube_subtitles",
+            Self::AiTranscription => "ai_transcription",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "youtube_subtitles" => Self::YouTubeSubtitles,
+            "ai_transcription" => Self::AiTranscription,
+            _ => Self::Manual,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::YouTubeSubtitles => "Legenda do YouTube",
+            Self::AiTranscription => "Transcrito por IA",
+            Self::Manual => "Manual",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoTranscript {
+    pub video_id: String,
+    pub content: String,
+    pub source: TranscriptSource,
+    pub language: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+impl ChatRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "assistant" | "model" => Self::Assistant,
+            _ => Self::User,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub id: i64,
+    pub video_id: String,
+    pub role: ChatRole,
+    pub content: String,
+    pub provider_name: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewChatMessage {
+    pub video_id: String,
+    pub role: ChatRole,
+    pub content: String,
+    pub provider_name: Option<String>,
 }
 
 #[cfg(test)]

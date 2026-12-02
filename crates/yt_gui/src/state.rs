@@ -1,12 +1,39 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use yt_core::{Channel, Folder, Video, VideoFilter, YouTubeVideoMetadata};
+use yt_core::{AiApiKey, Channel, Folder, Video, VideoFilter, YouTubeVideoMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     Grid,
     List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidePanelTab {
+    Notes,
+    Transcript,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiKeyOption {
+    pub id: i64,
+    pub label: String,
+}
+
+impl AiKeyOption {
+    pub fn from_key(key: &AiApiKey) -> Self {
+        Self {
+            id: key.id,
+            label: format!("{} ({})", key.name, key.model),
+        }
+    }
+}
+
+impl fmt::Display for AiKeyOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

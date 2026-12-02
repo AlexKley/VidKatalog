@@ -5,7 +5,10 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
 use crate::error::DbResult;
-use crate::repositories::{ChannelRepository, FolderRepository, VideoRepository};
+use crate::repositories::{
+    AiKeyRepository, ChannelRepository, ChatRepository, FolderRepository, TranscriptRepository,
+    VideoRepository,
+};
 
 #[derive(Debug, Clone)]
 pub struct Database {
@@ -77,6 +80,18 @@ impl Database {
 
     pub fn channels(&self) -> ChannelRepository {
         ChannelRepository::new(self.pool.clone())
+    }
+
+    pub fn ai_keys(&self) -> AiKeyRepository {
+        AiKeyRepository::new(self.pool.clone())
+    }
+
+    pub fn transcripts(&self) -> TranscriptRepository {
+        TranscriptRepository::new(self.pool.clone())
+    }
+
+    pub fn chat(&self) -> ChatRepository {
+        ChatRepository::new(self.pool.clone())
     }
 
     pub async fn close(&self) {

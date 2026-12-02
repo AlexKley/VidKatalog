@@ -1,19 +1,22 @@
 use std::path::Path;
 
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
-    button, column, container, image, row, slider, space, text, text_editor, text_input,
+    button, column, container, image, pick_list, row, rule, scrollable, slider, space, stack, text,
+    text_editor, text_input,
 };
-use iced::{Alignment, ContentFit, Element, Length};
-use yt_core::Video;
+use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
+use yt_core::{ChatMessage, ChatRole, Video, VideoTranscript};
 
-use crate::app::tag_editor_input_id;
+use crate::app::{chat_input_id, tag_editor_input_id};
 use crate::message::Message;
 use crate::player::format_timestamp;
+use crate::state::{AiKeyOption, SidePanelTab, StatusBanner};
 use crate::theme::{
     self, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE,
 };
 
-const NOTES_PANEL_WIDTH: f32 = 320.0;
+const SIDE_PANEL_WIDTH: f32 = 380.0;
 
 pub struct PlayerViewProps<'a> {
     pub video: &'a Video,
@@ -23,10 +26,24 @@ pub struct PlayerViewProps<'a> {
     pub is_loading: bool,
     pub is_playing: bool,
     pub is_muted: bool,
+    pub show_subtitles: bool,
+    pub has_subtitle_cues: bool,
+    pub active_subtitle: Option<&'a str>,
     pub is_fullscreen: bool,
     pub show_notes_panel: bool,
+    pub side_panel_tab: SidePanelTab,
     pub notes_content: &'a text_editor::Content,
     pub notes_dirty: bool,
+    pub transcript: Option<&'a VideoTranscript>,
+    pub is_transcribing: bool,
+    pub transcript_error: Option<&'a str>,
+    pub ai_key_options: Vec<AiKeyOption>,
+    pub selected_ai_key: Option<AiKeyOption>,
+    pub chat_history: &'a [ChatMessage],
+    pub chat_input: &'a str,
+    pub is_chat_loading: bool,
+    pub chat_error: Option<&'a str>,
+    pub banner: Option<&'a StatusBanner>,
     pub volume: f64,
     pub position_secs: f64,
     pub duration_secs: f64,
@@ -97,6 +114,42 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(theme::player_stage_style);
 
+    let video_stage: Element<'a, Message> = if props.error.is_none() && props.show_subtitles {
+        if let Some(caption) = props.active_subtitle {
+            let font_size = if props.is_fullscreen { 20.0 } else { 15.0 };
+            let caption_box = container(
+                text(caption)
+                    .size(font_size)
+                    .color(Color::WHITE)
+                    .align_x(Horizontal::Center),
+            )
+            .padding([8, 16])
+            .max_width(if props.is_fullscreen { 920.0 } else { 680.0 })
+            .style(theme::subtitle_overlay_style);
+
+            let overlay = container(caption_box)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Center)
+                .align_y(Vertical::Bottom)
+                .padding(Padding {
+                    top: 0.0,
+                    right: 24.0,
+                    bottom: if props.is_fullscreen { 28.0 } else { 18.0 },
+                    left: 24.0,
+                });
+
+            stack![viewport, overlay]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            viewport.into()
+        }
+    } else {
+        viewport.into()
+    };
+
     let slider_max = if props.duration_secs > 1.0 {
         props.duration_secs
     } else {
@@ -161,16 +214,30 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
                 .style(theme::secondary_button_style),
                 slider(0.0..=1.0, props.volume, Message::PlayerVolumeChanged)
                     .step(0.05)
-                    .width(Length::Fixed(96.0)),
+                    .width(Length::Fixed(88.0)),
                 text(format!("{}%", (props.volume * 100.0).round() as u8))
                     .size(TEXT_META)
                     .color(theme::TEXT_SECONDARY)
                     .width(Length::Fixed(36.0)),
                 button(
-                    text(if props.show_notes_panel {
-                        "Ocultar Notas"
+                    text(if props.show_subtitles && props.has_subtitle_cues {
+                        "CC Legendas ✓"
                     } else {
-                        "Anotações"
+                        "CC Legendas"
+                    })
+                    .size(TEXT_META)
+                    .shaping(text::Shaping::Advanced),
+                )
+                .on_press(Message::PlayerToggleSubtitles)
+                .padding([6, 10])
+                .style(theme::tag_chip_style(
+                    props.show_subtitles && props.has_subtitle_cues
+                )),
+                button(
+                    text(if props.show_notes_panel {
+                        "Ocultar Painel"
+                    } else {
+                        "Notas & IA"
                     })
                     .size(TEXT_META),
                 )
@@ -200,7 +267,7 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
     .width(Length::Fill)
     .style(theme::card_style);
 
-    let mut left_column = column![viewport, controls]
+    let mut left_column = column![video_stage, controls]
         .spacing(SPACE_MD)
         .width(Length::Fill)
         .height(Length::Fill);
@@ -279,12 +346,21 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .height(Length::Fill);
 
     if props.show_notes_panel {
-        let notes_panel = notes_column(props.notes_content, props.notes_dirty, props.position_secs);
-        stage_row = stage_row.push(notes_panel);
+        let side_panel = right_side_column(&props);
+        stage_row = stage_row.push(side_panel);
     }
 
     if props.is_fullscreen {
-        return container(stage_row)
+        let mut fs_layout = column![]
+            .spacing(SPACE_SM)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if let Some(banner) = props.banner {
+            fs_layout = fs_layout.push(status_banner_bar(banner));
+        }
+        fs_layout = fs_layout.push(stage_row);
+
+        return container(fs_layout)
             .padding(SPACE_SM)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -375,20 +451,122 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
+    let mut main_layout = column![header_bar]
+        .spacing(SPACE_MD)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    if let Some(banner) = props.banner {
+        main_layout = main_layout.push(status_banner_bar(banner));
+    }
+
+    main_layout = main_layout.push(stage_row);
+
+    container(main_layout)
+        .padding(SPACE_LG)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::app_root_style)
+        .into()
+}
+
+fn status_banner_bar<'a>(banner: &'a StatusBanner) -> Element<'a, Message> {
     container(
-        column![header_bar, stage_row]
-            .spacing(SPACE_MD)
-            .width(Length::Fill)
-            .height(Length::Fill),
+        row![
+            text(&banner.message)
+                .size(TEXT_META)
+                .color(theme::TEXT_PRIMARY)
+                .width(Length::Fill),
+            button(text("×").size(TEXT_META).shaping(text::Shaping::Advanced))
+                .on_press(Message::DismissBanner)
+                .padding([2, 6])
+                .style(theme::icon_button_style),
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
     )
-    .padding(SPACE_LG)
+    .padding([SPACE_SM, SPACE_MD])
     .width(Length::Fill)
-    .height(Length::Fill)
-    .style(theme::app_root_style)
+    .style(theme::toast_style(banner.is_error))
     .into()
 }
 
-fn notes_column<'a>(
+fn right_side_column<'a>(props: &PlayerViewProps<'a>) -> Element<'a, Message> {
+    let tab_bar = row![
+        button(text("Anotações").size(TEXT_META))
+            .on_press(Message::SelectSidePanelTab(SidePanelTab::Notes))
+            .padding([5, 10])
+            .style(if props.side_panel_tab == SidePanelTab::Notes {
+                theme::primary_button_style
+            } else {
+                theme::secondary_button_style
+            }),
+        button(
+            text(if props.transcript.is_some() {
+                "Transcrição ✓"
+            } else {
+                "Transcrição"
+            })
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced)
+        )
+        .on_press(Message::SelectSidePanelTab(SidePanelTab::Transcript))
+        .padding([5, 10])
+        .style(if props.side_panel_tab == SidePanelTab::Transcript {
+            theme::primary_button_style
+        } else {
+            theme::secondary_button_style
+        }),
+        space::horizontal(),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let top_half: Element<'a, Message> = match props.side_panel_tab {
+        SidePanelTab::Notes => {
+            notes_section(props.notes_content, props.notes_dirty, props.position_secs)
+        }
+        SidePanelTab::Transcript => transcript_section(
+            props.transcript,
+            props.is_transcribing,
+            props.transcript_error,
+        ),
+    };
+
+    let bottom_chat = ai_chat_section(
+        props.ai_key_options.clone(),
+        props.selected_ai_key.clone(),
+        props.chat_history,
+        props.chat_input,
+        props.is_chat_loading,
+        props.chat_error,
+    );
+
+    container(
+        column![
+            tab_bar,
+            container(top_half)
+                .width(Length::Fill)
+                .height(Length::FillPortion(5)),
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            container(bottom_chat)
+                .width(Length::Fill)
+                .height(Length::FillPortion(6)),
+        ]
+        .spacing(SPACE_SM)
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .padding(SPACE_MD)
+    .width(Length::Fixed(SIDE_PANEL_WIDTH))
+    .height(Length::Fill)
+    .style(theme::card_style)
+    .into()
+}
+
+fn notes_section<'a>(
     notes_content: &'a text_editor::Content,
     notes_dirty: bool,
     position_secs: f64,
@@ -409,44 +587,317 @@ fn notes_column<'a>(
         theme::pill_ok_style
     });
 
-    let header = row![
-        text("ANOTAÇÕES").size(11.0).color(theme::TEXT_SECONDARY),
+    let top_row = row![
+        button(text(format!("+ Carimbo [{}]", format_timestamp(position_secs))).size(11.0))
+            .on_press(Message::InsertTimestampNote)
+            .padding([4, 8])
+            .style(theme::secondary_button_style),
         space::horizontal(),
         status_pill,
     ]
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    let stamp_label = format!("+ Carimbo [{}]", format_timestamp(position_secs));
-    let timestamp_btn = button(text(stamp_label).size(TEXT_META))
-        .on_press(Message::InsertTimestampNote)
-        .padding([5, 10])
-        .width(Length::Fill)
-        .style(theme::secondary_button_style);
-
     let editor = text_editor(notes_content)
-        .placeholder("Escreva suas anotações, resumos ou timestamps deste vídeo...")
+        .placeholder("Escreva suas anotações sobre este vídeo...")
         .on_action(Message::PlayerNotesAction)
         .padding(SPACE_SM)
-        .size(TEXT_BODY)
+        .size(TEXT_META)
         .height(Length::Fill)
         .style(theme::notes_editor_style);
 
-    let save_btn = button(text("Salvar Anotações").size(TEXT_BODY))
+    let save_btn = button(text("Salvar Notas na Base").size(TEXT_META))
         .on_press_maybe(notes_dirty.then_some(Message::SaveVideoNotes))
-        .padding([8, 12])
+        .padding([6, 12])
         .width(Length::Fill)
         .style(theme::primary_button_style);
 
-    container(
-        column![header, timestamp_btn, editor, save_btn]
-            .spacing(SPACE_SM)
+    column![top_row, editor, save_btn]
+        .spacing(SPACE_XS)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn transcript_section<'a>(
+    transcript: Option<&'a VideoTranscript>,
+    is_transcribing: bool,
+    transcript_error: Option<&'a str>,
+) -> Element<'a, Message> {
+    let source_badge = match transcript {
+        Some(tr) => container(text(tr.source.label()).size(10.0).color(theme::STATUS_OK))
+            .padding([2, 8])
+            .style(theme::pill_ok_style),
+        None => container(
+            text("Sem transcrição")
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([2, 8])
+        .style(theme::pill_neutral_style),
+    };
+
+    let controls = row![
+        button(
+            text(if is_transcribing {
+                "Processando..."
+            } else {
+                "Extrair Legenda"
+            })
+            .size(11.0)
+        )
+        .on_press_maybe((!is_transcribing).then_some(Message::FetchTranscript { force_ai: false }))
+        .padding([5, 8])
+        .style(theme::primary_button_style),
+        button(text("Transcrever c/ IA").size(11.0))
+            .on_press_maybe(
+                (!is_transcribing).then_some(Message::FetchTranscript { force_ai: true })
+            )
+            .padding([5, 8])
+            .style(theme::secondary_button_style),
+        space::horizontal(),
+        source_badge,
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let body: Element<'a, Message> = if is_transcribing {
+        container(
+            text("Extraindo legenda do YouTube ou transcrevendo áudio via IA...")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding(SPACE_SM)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::inset_panel_style)
+        .into()
+    } else if let Some(tr) = transcript {
+        scrollable(
+            container(text(&tr.content).size(TEXT_META).color(theme::TEXT_PRIMARY))
+                .padding(SPACE_SM)
+                .width(Length::Fill),
+        )
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .style(theme::subtle_scrollable_style)
+        .into()
+    } else if let Some(err) = transcript_error {
+        scrollable(
+            container(
+                column![
+                    text("Não foi possível capturar a transcrição")
+                        .size(TEXT_META)
+                        .color(theme::ACCENT_RED),
+                    text(err).size(11.0).color(theme::TEXT_PRIMARY),
+                ]
+                .spacing(SPACE_XS)
+                .width(Length::Fill),
+            )
+            .padding(SPACE_SM)
             .width(Length::Fill)
-            .height(Length::Fill),
-    )
-    .padding(SPACE_MD)
-    .width(Length::Fixed(NOTES_PANEL_WIDTH))
-    .height(Length::Fill)
-    .style(theme::card_style)
-    .into()
+            .style(theme::toast_style(true)),
+        )
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .style(theme::subtle_scrollable_style)
+        .into()
+    } else {
+        container(
+            text("Clique em 'Extrair Legenda' para puxar a legenda do YouTube (com fallback automático para IA se não houver legenda).")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding(SPACE_SM)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::inset_panel_style)
+        .into()
+    };
+
+    let mut content = column![controls]
+        .spacing(SPACE_XS)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    if transcript.is_some() {
+        if let Some(err) = transcript_error {
+            content = content.push(
+                container(text(err).size(11.0).color(theme::TEXT_PRIMARY))
+                    .padding(SPACE_XS)
+                    .width(Length::Fill)
+                    .style(theme::toast_style(true)),
+            );
+        }
+    }
+
+    content.push(body).into()
+}
+
+fn ai_chat_section<'a>(
+    ai_key_options: Vec<AiKeyOption>,
+    selected_ai_key: Option<AiKeyOption>,
+    chat_history: &'a [ChatMessage],
+    chat_input: &'a str,
+    is_chat_loading: bool,
+    chat_error: Option<&'a str>,
+) -> Element<'a, Message> {
+    let has_keys = !ai_key_options.is_empty();
+
+    let mut header = row![text("CHAT IA").size(11.0).color(theme::TEXT_SECONDARY)]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    if has_keys {
+        header = header.push(
+            pick_list(ai_key_options, selected_ai_key, Message::SelectActiveAiKey)
+                .text_size(11.0)
+                .padding([3, 6])
+                .width(Length::Fill)
+                .style(theme::folder_pick_list_style),
+        );
+    } else {
+        header = header.push(space::horizontal());
+    }
+
+    header = header.push(
+        button(text("⚙").size(11.0).shaping(text::Shaping::Advanced))
+            .on_press(Message::OpenAiKeysModal)
+            .padding([3, 6])
+            .style(theme::secondary_button_style),
+    );
+
+    if !chat_history.is_empty() {
+        header = header.push(
+            button(text("Limpar").size(10.0))
+                .on_press(Message::ClearVideoChat)
+                .padding([3, 6])
+                .style(theme::icon_button_style),
+        );
+    }
+
+    let messages_area: Element<'a, Message> = if !has_keys {
+        container(
+            column![
+                text("Nenhuma chave de IA configurada")
+                    .size(TEXT_META)
+                    .color(theme::TEXT_PRIMARY),
+                text(
+                    "Cadastre sua chave (Gemini, OpenAI, Groq...) para conversar sobre este vídeo."
+                )
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+                button(text("+ Configurar Chave de IA").size(TEXT_META))
+                    .on_press(Message::OpenAiKeysModal)
+                    .padding([6, 12])
+                    .style(theme::primary_button_style),
+            ]
+            .spacing(SPACE_SM)
+            .align_x(Alignment::Center),
+        )
+        .padding(SPACE_MD)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::inset_panel_style)
+        .into()
+    } else if chat_history.is_empty() {
+        container(
+            text("Faça perguntas sobre este vídeo! A IA usa o título, suas anotações e a transcrição salva.")
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding(SPACE_SM)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(theme::inset_panel_style)
+        .into()
+    } else {
+        let mut msg_list = column![].spacing(SPACE_XS).width(Length::Fill);
+        for msg in chat_history {
+            let (author, style_fn): (String, fn(&iced::Theme) -> container::Style) = match msg.role
+            {
+                ChatRole::User => ("Você".to_string(), theme::pill_accent_style),
+                ChatRole::Assistant => (
+                    msg.provider_name
+                        .as_deref()
+                        .map(|name| format!("IA • {name}"))
+                        .unwrap_or_else(|| "IA".to_string()),
+                    theme::inset_panel_style,
+                ),
+            };
+
+            let bubble = container(
+                column![
+                    text(author).size(10.0).color(theme::TEXT_SECONDARY),
+                    text(&msg.content)
+                        .size(TEXT_META)
+                        .color(theme::TEXT_PRIMARY),
+                ]
+                .spacing(2),
+            )
+            .padding(SPACE_SM)
+            .width(Length::Fill)
+            .style(style_fn);
+
+            msg_list = msg_list.push(bubble);
+        }
+
+        if is_chat_loading {
+            msg_list = msg_list.push(
+                container(
+                    text("IA pensando...")
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                )
+                .padding(SPACE_SM)
+                .width(Length::Fill)
+                .style(theme::inset_panel_style),
+            );
+        }
+
+        scrollable(msg_list)
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .style(theme::subtle_scrollable_style)
+            .into()
+    };
+
+    let input_row = row![
+        text_input("Pergunte à IA sobre este vídeo...", chat_input)
+            .id(chat_input_id())
+            .on_input(Message::ChatInputChanged)
+            .on_submit(Message::SendChatPrompt)
+            .padding([6, 8])
+            .size(TEXT_META)
+            .width(Length::Fill)
+            .style(theme::search_input_style),
+        button(text(if is_chat_loading { "..." } else { "Enviar" }).size(TEXT_META))
+            .on_press_maybe(
+                (has_keys && !is_chat_loading && !chat_input.trim().is_empty())
+                    .then_some(Message::SendChatPrompt)
+            )
+            .padding([6, 10])
+            .style(theme::primary_button_style),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let mut chat_col = column![header, messages_area]
+        .spacing(SPACE_XS)
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    if let Some(err) = chat_error {
+        chat_col = chat_col.push(
+            container(text(err).size(11.0).color(theme::TEXT_PRIMARY))
+                .padding(SPACE_XS)
+                .width(Length::Fill)
+                .style(theme::toast_style(true)),
+        );
+    }
+
+    chat_col.push(input_row).into()
 }

@@ -81,6 +81,23 @@ impl VideoRepository {
         .await?;
 
         let mut video: Video = row.into();
+        if let Some(ref notes) = video.notes {
+            if !notes.trim().is_empty() {
+                sqlx::query(
+                    r#"
+                    INSERT INTO video_notes (video_id, content, updated_at)
+                    VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                    ON CONFLICT(video_id) DO UPDATE SET
+                        content = excluded.content,
+                        updated_at = CURRENT_TIMESTAMP
+                    "#,
+                )
+                .bind(&video.id)
+                .bind(notes)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
         if !input.tags.is_empty() {
             video = self.add_tags(&video.id, &input.tags).await?;
         }
@@ -325,14 +342,51 @@ impl VideoRepository {
     }
 
     pub async fn update_notes(&self, id: &str, notes: Option<String>) -> DbResult<Video> {
-        self.update(
-            id,
-            UpdateVideo {
-                notes: Some(notes),
-                ..Default::default()
-            },
-        )
-        .await
+        let updated = self
+            .update(
+                id,
+                UpdateVideo {
+                    notes: Some(notes.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+
+        match notes.as_deref().filter(|text| !text.trim().is_empty()) {
+            Some(content) => {
+                sqlx::query(
+                    r#"
+                    INSERT INTO video_notes (video_id, content, updated_at)
+                    VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                    ON CONFLICT(video_id) DO UPDATE SET
+                        content = excluded.content,
+                        updated_at = CURRENT_TIMESTAMP
+                    "#,
+                )
+                .bind(id)
+                .bind(content)
+                .execute(&self.pool)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM video_notes WHERE video_id = ?1")
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        Ok(updated)
+    }
+
+    pub async fn get_notes_by_video_id(&self, id: &str) -> DbResult<Option<String>> {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT content FROM video_notes WHERE video_id = ?1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        Ok(row.map(|(content,)| content))
     }
 
     pub async fn add_tags(&self, video_id: &str, raw_tags: &[String]) -> DbResult<Video> {
@@ -649,6 +703,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(noted.notes.as_deref(), Some("Rewatch at 05:20"));
+        assert_eq!(
+            videos
+                .get_notes_by_video_id("vid_edit")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Rewatch at 05:20")
+        );
 
         let patched = videos
             .update(

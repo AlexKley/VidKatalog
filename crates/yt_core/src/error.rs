@@ -33,4 +33,10 @@ pub enum CoreError {
 
     #[error("falha ao resolver stream do vídeo: {0}")]
     StreamResolutionFailed(String),
+
+    #[error("falha na API de IA ({provider}): {message}")]
+    AiError { provider: String, message: String },
+
+    #[error("transcrição indisponível: {0}")]
+    TranscriptUnavailable(String),
 }

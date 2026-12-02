@@ -6,8 +6,11 @@ use std::time::Duration;
 use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
 use yt_core::{
-    parse_tags_input, resolve_stream_url, Channel, Folder, NewChannel, NewFolder, ThumbnailCache,
-    Video, VideoFilter, YouTubeClient,
+    active_subtitle_at, download_audio_for_transcription, extract_youtube_subtitles,
+    parse_tags_input, parse_transcript_cues, resolve_stream_url, AiApiKey, AiClient, AiProvider,
+    Channel, ChatMessage, ChatRole, Folder, NewAiApiKey, NewChannel, NewChatMessage, NewFolder,
+    SubtitleCue, ThumbnailCache, TranscriptSource, UpdateAiApiKey, Video, VideoFilter,
+    VideoTranscript, YouTubeClient,
 };
 use yt_db::Database;
 
@@ -17,8 +20,8 @@ use crate::player::{format_timestamp, VideoPlayer};
 use crate::state::{
     active_section_title, build_channel_list, build_folder_tree, collect_tag_counts,
     folder_breadcrumb, folder_options, is_channel_subscribed, parent_folder_options,
-    visible_videos, FolderOption, SearchLanguage, SearchMode, StatusBanner, ViewMode,
-    YouTubeSearchItem,
+    visible_videos, AiKeyOption, FolderOption, SearchLanguage, SearchMode, SidePanelTab,
+    StatusBanner, ViewMode, YouTubeSearchItem,
 };
 use crate::theme;
 
@@ -51,6 +54,14 @@ pub fn modal_url_input_id() -> Id {
     Id::new("modal-url-input")
 }
 
+pub fn ai_key_name_input_id() -> Id {
+    Id::new("ai-key-name-input")
+}
+
+pub fn chat_input_id() -> Id {
+    Id::new("chat-input")
+}
+
 struct ActivePlayback {
     video_id: String,
     player: Option<VideoPlayer>,
@@ -58,8 +69,18 @@ struct ActivePlayback {
     is_loading: bool,
     is_fullscreen: bool,
     show_notes_panel: bool,
+    side_panel_tab: SidePanelTab,
     notes_content: text_editor::Content,
     notes_dirty: bool,
+    transcript: Option<VideoTranscript>,
+    subtitle_cues: Vec<SubtitleCue>,
+    show_subtitles: bool,
+    is_transcribing: bool,
+    transcript_error: Option<String>,
+    chat_history: Vec<ChatMessage>,
+    chat_input: String,
+    is_chat_loading: bool,
+    chat_error: Option<String>,
     error: Option<String>,
 }
 
@@ -74,6 +95,15 @@ enum ActiveModal {
         video_id: String,
         notes_content: text_editor::Content,
     },
+    AiKeys {
+        editing_key_id: Option<i64>,
+        name_input: String,
+        provider: AiProvider,
+        secret_input: String,
+        model_input: String,
+        transcription_model_input: String,
+        base_url_input: String,
+    },
 }
 
 pub struct App {
@@ -82,6 +112,8 @@ pub struct App {
     has_youtube_api_key: bool,
     folders: Vec<Folder>,
     channels: Vec<Channel>,
+    ai_keys: Vec<AiApiKey>,
+    selected_ai_key_id: Option<i64>,
     videos: Vec<Video>,
     active_filter: VideoFilter,
     active_channel: Option<String>,
@@ -118,6 +150,8 @@ impl App {
             has_youtube_api_key,
             folders: Vec::new(),
             channels: Vec::new(),
+            ai_keys: Vec::new(),
+            selected_ai_key_id: None,
             videos: Vec::new(),
             active_filter: VideoFilter::All,
             active_channel: None,
@@ -214,6 +248,8 @@ impl App {
                 self.folders = loaded.snapshot.folders;
                 self.videos = loaded.snapshot.videos;
                 self.channels = loaded.snapshot.channels;
+                self.ai_keys = loaded.snapshot.ai_keys;
+                self.sync_selected_ai_key();
                 Task::none()
             }
             Message::DatabaseReady(Err(err)) => {
@@ -225,6 +261,8 @@ impl App {
                 self.folders = snapshot.folders;
                 self.videos = snapshot.videos;
                 self.channels = snapshot.channels;
+                self.ai_keys = snapshot.ai_keys;
+                self.sync_selected_ai_key();
                 if let VideoFilter::Folder(id) = self.active_filter {
                     if !self.folders.iter().any(|folder| folder.id == id) {
                         self.active_filter = VideoFilter::All;
@@ -436,7 +474,7 @@ impl App {
                 Task::none()
             }
 
-            // Modals (Add URL & Edit Notes)
+            // Modals (Add URL, Edit Notes, AI Keys)
             Message::OpenAddUrlModal => {
                 let default_catalog = match (self.active_channel.as_ref(), self.active_filter) {
                     (None, VideoFilter::Folder(id)) => Some(id),
@@ -569,7 +607,7 @@ impl App {
                 let Some(db) = self.db.clone() else {
                     return Task::none();
                 };
-                self.set_info("Anotações salvas.");
+                self.set_info("Anotações salvas na base pelo ID do vídeo.");
                 Task::perform(
                     async move {
                         db.videos()
@@ -579,6 +617,260 @@ impl App {
                     },
                     Message::VideoNotesSaved,
                 )
+            }
+            Message::OpenAiKeysModal => {
+                self.active_modal = Some(ActiveModal::AiKeys {
+                    editing_key_id: None,
+                    name_input: String::new(),
+                    provider: AiProvider::Gemini,
+                    secret_input: String::new(),
+                    model_input: AiProvider::Gemini.default_chat_model().to_string(),
+                    transcription_model_input: AiProvider::Gemini
+                        .default_transcription_model()
+                        .to_string(),
+                    base_url_input: String::new(),
+                });
+                operation::focus(ai_key_name_input_id())
+            }
+            Message::StartEditAiKey(id) => {
+                let Some(key) = self.ai_keys.iter().find(|k| k.id == id).cloned() else {
+                    return Task::none();
+                };
+                self.active_modal = Some(ActiveModal::AiKeys {
+                    editing_key_id: Some(key.id),
+                    name_input: key.name,
+                    provider: key.provider,
+                    secret_input: String::new(),
+                    model_input: key.model,
+                    transcription_model_input: key.transcription_model.unwrap_or_default(),
+                    base_url_input: key.base_url.unwrap_or_default(),
+                });
+                operation::focus(ai_key_name_input_id())
+            }
+            Message::CancelEditAiKey => {
+                self.active_modal = Some(ActiveModal::AiKeys {
+                    editing_key_id: None,
+                    name_input: String::new(),
+                    provider: AiProvider::Gemini,
+                    secret_input: String::new(),
+                    model_input: AiProvider::Gemini.default_chat_model().to_string(),
+                    transcription_model_input: AiProvider::Gemini
+                        .default_transcription_model()
+                        .to_string(),
+                    base_url_input: String::new(),
+                });
+                Task::none()
+            }
+            Message::AiKeyFormNameChanged(value) => {
+                if let Some(ActiveModal::AiKeys { name_input, .. }) = &mut self.active_modal {
+                    *name_input = value;
+                }
+                Task::none()
+            }
+            Message::AiKeyFormProviderSelected(new_provider) => {
+                if let Some(ActiveModal::AiKeys {
+                    provider,
+                    model_input,
+                    transcription_model_input,
+                    ..
+                }) = &mut self.active_modal
+                {
+                    *provider = new_provider;
+                    *model_input = new_provider.default_chat_model().to_string();
+                    *transcription_model_input =
+                        new_provider.default_transcription_model().to_string();
+                }
+                Task::none()
+            }
+            Message::AiKeyFormSecretChanged(value) => {
+                if let Some(ActiveModal::AiKeys { secret_input, .. }) = &mut self.active_modal {
+                    *secret_input = value;
+                }
+                Task::none()
+            }
+            Message::AiKeyFormModelChanged(value) => {
+                if let Some(ActiveModal::AiKeys { model_input, .. }) = &mut self.active_modal {
+                    *model_input = value;
+                }
+                Task::none()
+            }
+            Message::AiKeyFormTranscriptionModelChanged(value) => {
+                if let Some(ActiveModal::AiKeys {
+                    transcription_model_input,
+                    ..
+                }) = &mut self.active_modal
+                {
+                    *transcription_model_input = value;
+                }
+                Task::none()
+            }
+            Message::AiKeyFormBaseUrlChanged(value) => {
+                if let Some(ActiveModal::AiKeys { base_url_input, .. }) = &mut self.active_modal {
+                    *base_url_input = value;
+                }
+                Task::none()
+            }
+            Message::SubmitNewAiKey => {
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+
+                let Some(ActiveModal::AiKeys {
+                    editing_key_id,
+                    name_input,
+                    provider,
+                    secret_input,
+                    model_input,
+                    transcription_model_input,
+                    base_url_input,
+                }) = &mut self.active_modal
+                else {
+                    return Task::none();
+                };
+
+                let name = name_input.trim().to_string();
+                let secret = secret_input.trim().to_string();
+                let current_provider = *provider;
+                let model = Some(model_input.trim().to_string()).filter(|v| !v.is_empty());
+                let transcription_model =
+                    Some(transcription_model_input.trim().to_string()).filter(|v| !v.is_empty());
+                let base_url = Some(base_url_input.trim().to_string()).filter(|v| !v.is_empty());
+
+                if let Some(edit_id) = *editing_key_id {
+                    if name.is_empty() {
+                        return Task::none();
+                    }
+
+                    let payload = UpdateAiApiKey {
+                        name,
+                        provider: current_provider,
+                        api_key: if secret.is_empty() {
+                            None
+                        } else {
+                            Some(secret)
+                        },
+                        model,
+                        transcription_model,
+                        base_url,
+                    };
+
+                    *editing_key_id = None;
+                    name_input.clear();
+                    *provider = AiProvider::Gemini;
+                    secret_input.clear();
+                    *model_input = AiProvider::Gemini.default_chat_model().to_string();
+                    *transcription_model_input =
+                        AiProvider::Gemini.default_transcription_model().to_string();
+                    base_url_input.clear();
+
+                    return Task::perform(
+                        async move {
+                            db.ai_keys()
+                                .update(edit_id, payload)
+                                .await
+                                .map_err(|e| e.to_string())
+                        },
+                        Message::AiKeyUpdated,
+                    );
+                }
+
+                if name.is_empty() || secret.is_empty() {
+                    return Task::none();
+                }
+
+                let mut input = NewAiApiKey::new(name, current_provider, secret);
+                input.model = model;
+                input.transcription_model = transcription_model;
+                input.base_url = base_url;
+
+                name_input.clear();
+                secret_input.clear();
+                base_url_input.clear();
+
+                Task::perform(
+                    async move { db.ai_keys().create(input).await.map_err(|e| e.to_string()) },
+                    Message::AiKeySaved,
+                )
+            }
+            Message::AiKeySaved(Ok(saved)) => {
+                let name = saved.name.clone();
+                if saved.is_default || self.selected_ai_key_id.is_none() {
+                    self.selected_ai_key_id = Some(saved.id);
+                }
+                self.ai_keys.push(saved);
+                self.set_info(format!("Chave de IA \"{name}\" registrada com sucesso."));
+                self.reload_library_task()
+            }
+            Message::AiKeySaved(Err(err)) => {
+                self.set_error(format!("Erro ao salvar chave de IA: {err}"));
+                Task::none()
+            }
+            Message::AiKeyUpdated(Ok(updated)) => {
+                let name = updated.name.clone();
+                if let Some(existing) = self.ai_keys.iter_mut().find(|k| k.id == updated.id) {
+                    *existing = updated;
+                }
+                self.set_info(format!("Chave de IA \"{name}\" atualizada com sucesso."));
+                self.reload_library_task()
+            }
+            Message::AiKeyUpdated(Err(err)) => {
+                self.set_error(format!("Erro ao atualizar chave de IA: {err}"));
+                Task::none()
+            }
+            Message::SetDefaultAiKey(id) => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                self.selected_ai_key_id = Some(id);
+                Task::perform(
+                    async move {
+                        db.ai_keys()
+                            .set_default(id)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::AiKeyDefaultUpdated,
+                )
+            }
+            Message::AiKeyDefaultUpdated(Ok(updated)) => {
+                self.selected_ai_key_id = Some(updated.id);
+                self.set_info(format!("Chave padrão definida: \"{}\".", updated.name));
+                self.reload_library_task()
+            }
+            Message::AiKeyDefaultUpdated(Err(err)) => {
+                self.set_error(format!("Erro ao alterar chave padrão: {err}"));
+                Task::none()
+            }
+            Message::DeleteAiKey(id) => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                if let Some(ActiveModal::AiKeys { editing_key_id, .. }) = &mut self.active_modal {
+                    if *editing_key_id == Some(id) {
+                        *editing_key_id = None;
+                    }
+                }
+                self.ai_keys.retain(|key| key.id != id);
+                self.sync_selected_ai_key();
+                Task::perform(
+                    async move {
+                        db.ai_keys()
+                            .delete(id)
+                            .await
+                            .map(|_| id)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::AiKeyDeleted,
+                )
+            }
+            Message::AiKeyDeleted(Ok(_)) => {
+                self.set_info("Chave de IA removida.");
+                self.reload_library_task()
+            }
+            Message::AiKeyDeleted(Err(err)) => {
+                self.set_error(format!("Erro ao remover chave de IA: {err}"));
+                self.reload_library_task()
             }
             Message::CloseModal => {
                 self.active_modal = None;
@@ -812,7 +1104,7 @@ impl App {
                 self.reload_library_task()
             }
 
-            // Embedded Player + Notes + Fullscreen
+            // Embedded Player + Notes + Transcript + AI Chat + Fullscreen
             Message::PlayVideo(video_id) => {
                 let Some(video) = self.videos.iter().find(|v| v.id == video_id) else {
                     return Task::none();
@@ -830,20 +1122,263 @@ impl App {
                     is_loading: true,
                     is_fullscreen: false,
                     show_notes_panel: true,
+                    side_panel_tab: SidePanelTab::Notes,
                     notes_content: text_editor::Content::with_text(initial_notes),
                     notes_dirty: false,
+                    transcript: None,
+                    subtitle_cues: Vec::new(),
+                    show_subtitles: false,
+                    is_transcribing: false,
+                    transcript_error: None,
+                    chat_history: Vec::new(),
+                    chat_input: String::new(),
+                    is_chat_loading: false,
+                    chat_error: None,
                     error: None,
                 });
 
-                Task::perform(
+                let vid_for_stream = video_id.clone();
+                let stream_task = Task::perform(
                     async move {
                         let result = resolve_stream_url(&url)
                             .await
                             .map_err(|err| err.to_string());
-                        (video_id, result)
+                        (vid_for_stream, result)
                     },
                     |(video_id, result)| Message::StreamResolved { video_id, result },
+                );
+
+                if let Some(db) = self.db.clone() {
+                    let context_task = Task::perform(
+                        load_video_context(db, video_id),
+                        |(video_id, transcript, chat_history)| Message::VideoContextLoaded {
+                            video_id,
+                            transcript,
+                            chat_history,
+                        },
+                    );
+                    Task::batch([stream_task, context_task])
+                } else {
+                    stream_task
+                }
+            }
+            Message::VideoContextLoaded {
+                video_id,
+                transcript,
+                chat_history,
+            } => {
+                if let Some(playback) = self.active_playback.as_mut() {
+                    if playback.video_id == video_id {
+                        playback.subtitle_cues = transcript
+                            .as_ref()
+                            .map(|tr| parse_transcript_cues(&tr.content))
+                            .unwrap_or_default();
+                        playback.transcript = transcript;
+                        playback.chat_history = chat_history;
+                    }
+                }
+                Task::none()
+            }
+            Message::SelectSidePanelTab(tab) => {
+                if let Some(playback) = self.active_playback.as_mut() {
+                    playback.side_panel_tab = tab;
+                }
+                Task::none()
+            }
+            Message::FetchTranscript { force_ai } => {
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+                let active_key = self.active_ai_key().cloned();
+                if force_ai && active_key.is_none() {
+                    let msg = "Cadastre uma chave de IA em 'Chaves IA' para transcrever áudio.";
+                    if let Some(playback) = self.active_playback.as_mut() {
+                        playback.side_panel_tab = SidePanelTab::Transcript;
+                        playback.transcript_error = Some(msg.to_string());
+                    }
+                    self.set_error(msg);
+                    return Task::none();
+                }
+
+                let Some(playback) = self.active_playback.as_mut() else {
+                    return Task::none();
+                };
+                if playback.is_transcribing {
+                    return Task::none();
+                }
+
+                let video_id = playback.video_id.clone();
+                let Some(video) = self.videos.iter().find(|v| v.id == video_id) else {
+                    return Task::none();
+                };
+                let video_url = video.url.clone();
+
+                playback.is_transcribing = true;
+                playback.transcript_error = None;
+                playback.side_panel_tab = SidePanelTab::Transcript;
+
+                Task::perform(
+                    async move {
+                        let result = fetch_or_transcribe_video(
+                            db, &video_id, &video_url, active_key, force_ai,
+                        )
+                        .await;
+                        (video_id, result)
+                    },
+                    |(video_id, result)| Message::TranscriptReady { video_id, result },
                 )
+            }
+            Message::TranscriptReady { video_id, result } => {
+                if let Some(playback) = self.active_playback.as_mut() {
+                    if playback.video_id == video_id {
+                        playback.is_transcribing = false;
+                        match result {
+                            Ok(transcript) => {
+                                let label = transcript.source.label();
+                                let cues = parse_transcript_cues(&transcript.content);
+                                let has_cues = !cues.is_empty();
+                                playback.subtitle_cues = cues;
+                                if has_cues {
+                                    playback.show_subtitles = true;
+                                }
+                                playback.transcript = Some(transcript);
+                                playback.transcript_error = None;
+                                self.set_info(format!("Transcrição salva ({label})."));
+                            }
+                            Err(err) => {
+                                playback.transcript_error = Some(err.clone());
+                                self.set_error(format!("Falha na transcrição: {err}"));
+                            }
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::SelectActiveAiKey(option) => {
+                self.selected_ai_key_id = Some(option.id);
+                Task::none()
+            }
+            Message::ChatInputChanged(value) => {
+                if let Some(playback) = self.active_playback.as_mut() {
+                    playback.chat_input = value;
+                }
+                Task::none()
+            }
+            Message::SendChatPrompt => {
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+                let Some(key) = self.active_ai_key().cloned() else {
+                    self.set_error("Cadastre uma chave de IA em 'Chaves IA' para usar o chat.");
+                    return Task::none();
+                };
+
+                let Some(playback) = self.active_playback.as_mut() else {
+                    return Task::none();
+                };
+                if playback.is_chat_loading {
+                    return Task::none();
+                }
+
+                let question = playback.chat_input.trim().to_string();
+                if question.is_empty() {
+                    return Task::none();
+                }
+
+                let video_id = playback.video_id.clone();
+                let Some(video) = self.videos.iter().find(|v| v.id == video_id).cloned() else {
+                    return Task::none();
+                };
+
+                let history_snapshot = playback.chat_history.clone();
+                let transcript_text = playback.transcript.as_ref().map(|tr| tr.content.clone());
+                let current_notes = {
+                    let text = playback.notes_content.text();
+                    if text.trim().is_empty() {
+                        video.notes.clone()
+                    } else {
+                        Some(text)
+                    }
+                };
+
+                // Optimistically show user's question in chat immediately.
+                playback.chat_history.push(ChatMessage {
+                    id: 0,
+                    video_id: video_id.clone(),
+                    role: ChatRole::User,
+                    content: question.clone(),
+                    provider_name: None,
+                    created_at: String::new(),
+                });
+                playback.chat_input.clear();
+                playback.is_chat_loading = true;
+                playback.chat_error = None;
+
+                Task::perform(
+                    async move {
+                        let result = send_ai_chat_turn(
+                            db,
+                            key,
+                            video,
+                            transcript_text,
+                            current_notes,
+                            history_snapshot,
+                            question,
+                        )
+                        .await;
+                        (video_id, result)
+                    },
+                    |(video_id, result)| Message::ChatReplyReceived { video_id, result },
+                )
+            }
+            Message::ChatReplyReceived { video_id, result } => {
+                if let Some(playback) = self.active_playback.as_mut() {
+                    if playback.video_id == video_id {
+                        playback.is_chat_loading = false;
+                        match result {
+                            Ok(reply) => {
+                                playback.chat_error = None;
+                                playback.chat_history.push(reply);
+                            }
+                            Err(err) => {
+                                playback.chat_error = Some(err.clone());
+                                self.set_error(format!("Erro no chat de IA: {err}"));
+                            }
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ClearVideoChat => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                let Some(playback) = self.active_playback.as_mut() else {
+                    return Task::none();
+                };
+                let video_id = playback.video_id.clone();
+                playback.chat_history.clear();
+                Task::perform(
+                    async move {
+                        let result = db
+                            .chat()
+                            .clear_for_video(&video_id)
+                            .await
+                            .map_err(|e| e.to_string());
+                        (video_id, result)
+                    },
+                    |(video_id, result)| Message::VideoChatCleared { video_id, result },
+                )
+            }
+            Message::VideoChatCleared { video_id, result } => {
+                if let Err(err) = result {
+                    self.set_error(format!(
+                        "Erro ao limpar conversa do vídeo {video_id}: {err}"
+                    ));
+                }
+                Task::none()
             }
             Message::StreamResolved { video_id, result } => {
                 let Some(playback) = self.active_playback.as_mut() else {
@@ -933,6 +1468,30 @@ impl App {
                     .and_then(|playback| playback.player.as_mut())
                 {
                     player.toggle_mute();
+                }
+                Task::none()
+            }
+            Message::PlayerToggleSubtitles => {
+                let mut missing_reason: Option<&'static str> = None;
+                if let Some(playback) = self.active_playback.as_mut() {
+                    if playback.subtitle_cues.is_empty() {
+                        if playback.transcript.is_none() {
+                            playback.show_notes_panel = true;
+                            playback.side_panel_tab = SidePanelTab::Transcript;
+                            missing_reason = Some(
+                                "Extraia a transcrição primeiro para exibir legendas no vídeo.",
+                            );
+                        } else {
+                            missing_reason = Some(
+                                "A transcrição salva não contém marcações de tempo [MM:SS] para sincronizar legendas.",
+                            );
+                        }
+                    } else {
+                        playback.show_subtitles = !playback.show_subtitles;
+                    }
+                }
+                if let Some(reason) = missing_reason {
+                    self.set_info(reason);
                 }
                 Task::none()
             }
@@ -1331,7 +1890,7 @@ impl App {
         if let Some(playback) = &self.active_playback {
             if playback.is_fullscreen {
                 if let Some(player_el) = self.player_element(playback) {
-                    return player_el;
+                    return self.wrap_with_modal(player_el);
                 }
             }
         }
@@ -1349,6 +1908,7 @@ impl App {
             search_query: &self.search_query,
             youtube_searching: self.youtube_searching,
             total_videos: self.videos.len(),
+            ai_keys_count: self.ai_keys.len(),
             is_ingesting: self.is_ingesting,
         });
 
@@ -1394,6 +1954,10 @@ impl App {
         .height(Length::Fill)
         .style(theme::app_root_style);
 
+        self.wrap_with_modal(base.into())
+    }
+
+    fn wrap_with_modal<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
         match &self.active_modal {
             Some(ActiveModal::AddUrl {
                 url_input,
@@ -1430,11 +1994,58 @@ impl App {
                     });
                     modals::modal_overlay(base, modal)
                 } else {
-                    base.into()
+                    base
                 }
             }
-            None => base.into(),
+            Some(ActiveModal::AiKeys {
+                editing_key_id,
+                name_input,
+                provider,
+                secret_input,
+                model_input,
+                transcription_model_input,
+                base_url_input,
+            }) => {
+                let modal = modals::ai_keys_modal(modals::AiKeysModalProps {
+                    keys: &self.ai_keys,
+                    editing_key_id: *editing_key_id,
+                    name_input,
+                    provider: *provider,
+                    secret_input,
+                    model_input,
+                    transcription_model_input,
+                    base_url_input,
+                });
+                modals::modal_overlay(base, modal)
+            }
+            None => base,
         }
+    }
+
+    fn active_ai_key(&self) -> Option<&AiApiKey> {
+        if let Some(id) = self.selected_ai_key_id {
+            if let Some(found) = self.ai_keys.iter().find(|key| key.id == id) {
+                return Some(found);
+            }
+        }
+        self.ai_keys
+            .iter()
+            .find(|key| key.is_default)
+            .or_else(|| self.ai_keys.first())
+    }
+
+    fn sync_selected_ai_key(&mut self) {
+        if let Some(id) = self.selected_ai_key_id {
+            if self.ai_keys.iter().any(|key| key.id == id) {
+                return;
+            }
+        }
+        self.selected_ai_key_id = self
+            .ai_keys
+            .iter()
+            .find(|key| key.is_default)
+            .or_else(|| self.ai_keys.first())
+            .map(|key| key.id);
     }
 
     fn player_element<'a>(&'a self, playback: &'a ActivePlayback) -> Option<Element<'a, Message>> {
@@ -1456,6 +2067,15 @@ impl App {
             None => (false, false, 1.0, 0.0, 0.0),
         };
 
+        let ai_key_options: Vec<AiKeyOption> =
+            self.ai_keys.iter().map(AiKeyOption::from_key).collect();
+        let selected_ai_key = self.active_ai_key().map(AiKeyOption::from_key);
+        let active_subtitle = if playback.show_subtitles {
+            active_subtitle_at(&playback.subtitle_cues, position_secs)
+        } else {
+            None
+        };
+
         Some(player_view::view(player_view::PlayerViewProps {
             video,
             catalog_name,
@@ -1464,10 +2084,24 @@ impl App {
             is_loading: playback.is_loading,
             is_playing,
             is_muted,
+            show_subtitles: playback.show_subtitles,
+            has_subtitle_cues: !playback.subtitle_cues.is_empty(),
+            active_subtitle,
             is_fullscreen: playback.is_fullscreen,
             show_notes_panel: playback.show_notes_panel,
+            side_panel_tab: playback.side_panel_tab,
             notes_content: &playback.notes_content,
             notes_dirty: playback.notes_dirty,
+            transcript: playback.transcript.as_ref(),
+            is_transcribing: playback.is_transcribing,
+            transcript_error: playback.transcript_error.as_deref(),
+            ai_key_options,
+            selected_ai_key,
+            chat_history: &playback.chat_history,
+            chat_input: &playback.chat_input,
+            is_chat_loading: playback.is_chat_loading,
+            chat_error: playback.chat_error.as_deref(),
+            banner: self.banner.as_ref(),
             volume,
             position_secs,
             duration_secs,
@@ -1625,12 +2259,146 @@ async fn load_library_snapshot(db: Database) -> Result<LibrarySnapshot, String> 
         .await
         .map_err(|e| e.to_string())?;
     let channels = db.channels().list_all().await.map_err(|e| e.to_string())?;
+    let ai_keys = db.ai_keys().list_all().await.map_err(|e| e.to_string())?;
 
     Ok(LibrarySnapshot {
         folders,
         videos,
         channels,
+        ai_keys,
     })
+}
+
+async fn load_video_context(
+    db: Database,
+    video_id: String,
+) -> (String, Option<VideoTranscript>, Vec<ChatMessage>) {
+    let transcript = db
+        .transcripts()
+        .get_by_video_id(&video_id)
+        .await
+        .ok()
+        .flatten();
+    let chat_history = db.chat().list_by_video(&video_id).await.unwrap_or_default();
+    (video_id, transcript, chat_history)
+}
+
+async fn fetch_or_transcribe_video(
+    db: Database,
+    video_id: &str,
+    video_url: &str,
+    ai_key: Option<AiApiKey>,
+    force_ai: bool,
+) -> Result<VideoTranscript, String> {
+    let mut youtube_reason: Option<String> = None;
+
+    if !force_ai {
+        match extract_youtube_subtitles(video_url, video_id).await {
+            Ok(Some(subs)) => {
+                return db
+                    .transcripts()
+                    .upsert(
+                        video_id,
+                        &subs.content,
+                        TranscriptSource::YouTubeSubtitles,
+                        subs.language.as_deref(),
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+            }
+            Ok(None) => {
+                youtube_reason =
+                    Some("este vídeo não possui legendas disponíveis no YouTube".to_string());
+            }
+            Err(err) => {
+                youtube_reason = Some(err.to_string());
+            }
+        }
+    }
+
+    let Some(key) = ai_key else {
+        let base = youtube_reason.unwrap_or_else(|| {
+            "nenhuma chave de IA cadastrada para transcrever o áudio".to_string()
+        });
+        return Err(format!(
+            "{base}. Cadastre uma chave em 'Chaves IA' para transcrever o áudio via IA."
+        ));
+    };
+
+    let audio_path = match download_audio_for_transcription(video_url, video_id).await {
+        Ok(path) => path,
+        Err(audio_err) => {
+            return Err(match youtube_reason {
+                Some(yt_err) => format!("YouTube: {yt_err} | Áudio p/ IA: {audio_err}"),
+                None => audio_err.to_string(),
+            });
+        }
+    };
+
+    let ai = AiClient::new();
+    let transcription_result = ai.transcribe_audio(&key, &audio_path).await;
+
+    if let Some(parent) = audio_path.parent() {
+        let _ = tokio::fs::remove_dir_all(parent).await;
+    }
+
+    let text = match transcription_result {
+        Ok(text) => text,
+        Err(ai_err) => {
+            return Err(match youtube_reason {
+                Some(yt_err) => format!("YouTube: {yt_err} | IA ({}): {ai_err}", key.name),
+                None => ai_err.to_string(),
+            });
+        }
+    };
+
+    db.transcripts()
+        .upsert(video_id, &text, TranscriptSource::AiTranscription, None)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn send_ai_chat_turn(
+    db: Database,
+    key: AiApiKey,
+    video: Video,
+    transcript: Option<String>,
+    notes: Option<String>,
+    history: Vec<ChatMessage>,
+    question: String,
+) -> Result<ChatMessage, String> {
+    db.chat()
+        .append(NewChatMessage {
+            video_id: video.id.clone(),
+            role: ChatRole::User,
+            content: question.clone(),
+            provider_name: None,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let ai = AiClient::new();
+    let answer = ai
+        .ask_about_video(
+            &key,
+            &video,
+            transcript.as_deref(),
+            notes.as_deref(),
+            &history,
+            &question,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    db.chat()
+        .append(NewChatMessage {
+            video_id: video.id,
+            role: ChatRole::Assistant,
+            content: answer,
+            provider_name: Some(key.name),
+        })
+        .await
+        .map_err(|e| e.to_string())
 }
 
 async fn search_youtube_with_thumbs(
@@ -1823,7 +2591,7 @@ mod tests {
     }
 
     #[test]
-    fn modals_open_edit_and_dismiss_cleanly() {
+    fn modals_including_ai_keys_open_edit_and_dismiss_cleanly() {
         let (mut app, _) = App::boot();
         app.videos.push(Video {
             id: "dQw4w9WgXcQ".to_string(),
@@ -1840,13 +2608,64 @@ mod tests {
             created_at: "2026-12-02 00:00:00".to_string(),
         });
 
-        let _ = app.update(Message::OpenAddUrlModal);
-        assert!(matches!(app.active_modal, Some(ActiveModal::AddUrl { .. })));
+        app.ai_keys.push(AiApiKey {
+            id: 42,
+            name: "Gemini Pessoal".to_string(),
+            provider: AiProvider::Gemini,
+            api_key: "AIzaSyDemo12345678".to_string(),
+            model: "gemini-2.5-flash".to_string(),
+            transcription_model: Some("gemini-2.5-flash".to_string()),
+            base_url: None,
+            is_default: true,
+            created_at: String::new(),
+        });
 
-        let _ = app.update(Message::ModalUrlChanged(
-            "https://youtu.be/dQw4w9WgXcQ".to_string(),
+        let _ = app.update(Message::OpenAiKeysModal);
+        assert!(matches!(app.active_modal, Some(ActiveModal::AiKeys { .. })));
+
+        let _ = app.update(Message::StartEditAiKey(42));
+        if let Some(ActiveModal::AiKeys {
+            editing_key_id,
+            name_input,
+            model_input,
+            secret_input,
+            ..
+        }) = &app.active_modal
+        {
+            assert_eq!(*editing_key_id, Some(42));
+            assert_eq!(name_input, "Gemini Pessoal");
+            assert_eq!(model_input, "gemini-2.5-flash");
+            assert!(secret_input.is_empty());
+        } else {
+            panic!("expected editing AiKeys modal");
+        }
+
+        let _ = app.update(Message::CancelEditAiKey);
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::AiKeys {
+                editing_key_id: None,
+                ..
+            })
         ));
-        let _ = app.update(Message::ModalTagsChanged("rust, iced".to_string()));
+
+        let _ = app.update(Message::AiKeyFormProviderSelected(
+            AiProvider::OpenAiCompatible,
+        ));
+        if let Some(ActiveModal::AiKeys {
+            provider,
+            model_input,
+            transcription_model_input,
+            ..
+        }) = &app.active_modal
+        {
+            assert_eq!(*provider, AiProvider::OpenAiCompatible);
+            assert_eq!(model_input, "gpt-4o-mini");
+            assert_eq!(transcription_model_input, "whisper-1");
+        } else {
+            panic!("expected AiKeys modal");
+        }
+
         let _ = app.update(Message::EscapePressed);
         assert!(app.active_modal.is_none());
 
@@ -1861,7 +2680,7 @@ mod tests {
     }
 
     #[test]
-    fn player_fullscreen_notes_and_timestamp_transitions() {
+    fn player_fullscreen_notes_transcript_tab_and_timestamp_transitions() {
         let (mut app, _) = App::boot();
         app.videos.push(Video {
             id: "dQw4w9WgXcQ".to_string(),
@@ -1883,9 +2702,51 @@ mod tests {
             let playback = app.active_playback.as_ref().unwrap();
             assert!(!playback.is_fullscreen);
             assert!(playback.show_notes_panel);
+            assert_eq!(playback.side_panel_tab, SidePanelTab::Notes);
             assert_eq!(playback.notes_content.text().trim(), "Nota inicial");
             assert!(!playback.notes_dirty);
         }
+
+        let _ = app.update(Message::SelectSidePanelTab(SidePanelTab::Transcript));
+        assert_eq!(
+            app.active_playback.as_ref().unwrap().side_panel_tab,
+            SidePanelTab::Transcript
+        );
+
+        let _ = app.update(Message::TranscriptReady {
+            video_id: "dQw4w9WgXcQ".to_string(),
+            result: Err("HTTP 429: Too Many Requests".to_string()),
+        });
+        assert_eq!(
+            app.active_playback
+                .as_ref()
+                .unwrap()
+                .transcript_error
+                .as_deref(),
+            Some("HTTP 429: Too Many Requests")
+        );
+        assert!(app.banner.as_ref().is_some_and(|b| b.is_error));
+
+        let _ = app.update(Message::TranscriptReady {
+            video_id: "dQw4w9WgXcQ".to_string(),
+            result: Ok(VideoTranscript {
+                video_id: "dQw4w9WgXcQ".to_string(),
+                content: "[00:00] Olá pessoal\n[00:05] Segunda linha".to_string(),
+                source: TranscriptSource::YouTubeSubtitles,
+                language: Some("pt".to_string()),
+                updated_at: String::new(),
+            }),
+        });
+        {
+            let playback = app.active_playback.as_ref().unwrap();
+            assert!(playback.transcript_error.is_none());
+            assert_eq!(playback.subtitle_cues.len(), 2);
+            assert!(playback.show_subtitles);
+        }
+        let _ = app.update(Message::PlayerToggleSubtitles);
+        assert!(!app.active_playback.as_ref().unwrap().show_subtitles);
+        let _ = app.update(Message::PlayerToggleSubtitles);
+        assert!(app.active_playback.as_ref().unwrap().show_subtitles);
 
         let _ = app.update(Message::InsertTimestampNote);
         {

@@ -508,3 +508,16 @@ pub fn subtle_scrollable_style(theme: &Theme, status: scrollable::Status) -> scr
     };
     style
 }
+
+pub fn subtitle_overlay_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.82).into()),
+        text_color: Some(Color::WHITE),
+        border: Border {
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.14),
+            width: 1.0,
+            radius: Radius::from(RADIUS_SM),
+        },
+        ..Default::default()
+    }
+}

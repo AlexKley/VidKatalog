@@ -13,6 +13,7 @@ pub struct HeaderProps<'a> {
     pub search_query: &'a str,
     pub youtube_searching: bool,
     pub total_videos: usize,
+    pub ai_keys_count: usize,
     pub is_ingesting: bool,
 }
 
@@ -127,6 +128,19 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         );
     }
 
+    let ai_keys_button = button(
+        text(if props.ai_keys_count == 0 {
+            "Chaves IA"
+        } else {
+            "Chaves IA ✓"
+        })
+        .size(TEXT_META)
+        .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::OpenAiKeysModal)
+    .padding([8, 12])
+    .style(theme::secondary_button_style);
+
     let add_url_button = button(
         text(if props.is_ingesting {
             "Importando..."
@@ -160,6 +174,7 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         db_indicator,
         space::horizontal().width(Length::Fixed(4.0)),
         search_group,
+        ai_keys_button,
         add_url_button,
         count_badge,
     ]

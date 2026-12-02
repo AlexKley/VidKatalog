@@ -1,10 +1,11 @@
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, pick_list, row, space, stack, text,
-    text_editor, text_input,
+    button, center, column, container, mouse_area, opaque, pick_list, row, rule, scrollable, space,
+    stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length};
+use yt_core::{AiApiKey, AiProvider};
 
-use crate::app::modal_url_input_id;
+use crate::app::{ai_key_name_input_id, modal_url_input_id};
 use crate::message::Message;
 use crate::state::FolderOption;
 use crate::theme::{
@@ -213,6 +214,296 @@ pub fn edit_notes_modal<'a>(props: EditNotesModalProps<'a>) -> Element<'a, Messa
     )
     .padding(SPACE_LG)
     .width(Length::Fixed(540.0))
+    .style(theme::modal_card_style)
+    .into()
+}
+
+pub struct AiKeysModalProps<'a> {
+    pub keys: &'a [AiApiKey],
+    pub editing_key_id: Option<i64>,
+    pub name_input: &'a str,
+    pub provider: AiProvider,
+    pub secret_input: &'a str,
+    pub model_input: &'a str,
+    pub transcription_model_input: &'a str,
+    pub base_url_input: &'a str,
+}
+
+pub fn ai_keys_modal<'a>(props: AiKeysModalProps<'a>) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text("Chaves de API de IA")
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text("Cadastre uma ou mais chaves nomeadas para transcrição de áudio e chat sobre vídeos.")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let mut list_col = column![].spacing(SPACE_XS).width(Length::Fill);
+    if props.keys.is_empty() {
+        list_col = list_col.push(
+            container(
+                text("Nenhuma chave cadastrada ainda. Adicione uma chave abaixo (ex.: Gemini, OpenAI, Groq ou Ollama).")
+                    .size(TEXT_META)
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .padding(SPACE_SM)
+            .width(Length::Fill)
+            .style(theme::inset_panel_style),
+        );
+    } else {
+        for key in props.keys {
+            let status_el: Element<'a, Message> = if key.is_default {
+                container(text("Padrão").size(10.0).color(theme::STATUS_OK))
+                    .padding([3, 8])
+                    .style(theme::pill_ok_style)
+                    .into()
+            } else {
+                button(text("Tornar padrão").size(11.0))
+                    .on_press(Message::SetDefaultAiKey(key.id))
+                    .padding([4, 8])
+                    .style(theme::secondary_button_style)
+                    .into()
+            };
+
+            let is_editing = props.editing_key_id == Some(key.id);
+            let edit_btn = button(text(if is_editing { "Editando" } else { "Editar" }).size(11.0))
+                .on_press(Message::StartEditAiKey(key.id))
+                .padding([4, 8])
+                .style(theme::tag_chip_style(is_editing));
+
+            let item = container(
+                row![
+                    column![
+                        row![
+                            text(&key.name).size(TEXT_BODY).color(theme::TEXT_PRIMARY),
+                            container(
+                                text(key.provider.as_str())
+                                    .size(10.0)
+                                    .color(theme::TEXT_SECONDARY)
+                            )
+                            .padding([1, 6])
+                            .style(theme::pill_neutral_style),
+                        ]
+                        .spacing(SPACE_XS)
+                        .align_y(Alignment::Center),
+                        text(format!(
+                            "Modelo: {} • Transcrição: {} • Chave: {}",
+                            key.model,
+                            key.effective_transcription_model(),
+                            key.masked_key()
+                        ))
+                        .size(11.0)
+                        .color(theme::TEXT_SECONDARY),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    status_el,
+                    edit_btn,
+                    button(text("×").size(TEXT_BODY).shaping(text::Shaping::Advanced))
+                        .on_press(Message::DeleteAiKey(key.id))
+                        .padding([4, 8])
+                        .style(theme::danger_icon_button_style),
+                ]
+                .spacing(SPACE_SM)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            )
+            .padding(SPACE_SM)
+            .width(Length::Fill)
+            .style(theme::inset_panel_style);
+
+            list_col = list_col.push(item);
+        }
+    }
+
+    let keys_list = scrollable(list_col)
+        .height(Length::Fixed(165.0))
+        .width(Length::Fill)
+        .style(theme::subtle_scrollable_style);
+
+    let name_and_provider = row![
+        column![
+            text("Nome da chave *")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+            text_input("ex: Gemini Pessoal, Groq, OpenAI", props.name_input)
+                .id(ai_key_name_input_id())
+                .on_input(Message::AiKeyFormNameChanged)
+                .padding([7, 10])
+                .size(TEXT_META)
+                .style(theme::search_input_style),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::FillPortion(2)),
+        column![
+            text("Provedor *")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+            pick_list(
+                &AiProvider::ALL[..],
+                Some(props.provider),
+                Message::AiKeyFormProviderSelected
+            )
+            .text_size(TEXT_META)
+            .padding([7, 10])
+            .width(Length::Fill)
+            .style(theme::folder_pick_list_style),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::FillPortion(3)),
+    ]
+    .spacing(SPACE_SM)
+    .width(Length::Fill);
+
+    let is_editing_mode = props.editing_key_id.is_some();
+
+    let secret_field = column![
+        text(if is_editing_mode {
+            "Nova Chave de API (opcional — deixe em branco para manter a atual)"
+        } else {
+            "Chave de API *"
+        })
+        .size(TEXT_META)
+        .color(theme::TEXT_SECONDARY),
+        text_input(
+            if is_editing_mode {
+                "Deixe vazio para manter a chave atual..."
+            } else {
+                "Cole sua API key aqui..."
+            },
+            props.secret_input
+        )
+        .secure(true)
+        .on_input(Message::AiKeyFormSecretChanged)
+        .on_submit(Message::SubmitNewAiKey)
+        .padding([7, 10])
+        .size(TEXT_META)
+        .style(theme::search_input_style),
+    ]
+    .spacing(SPACE_XS);
+
+    let models_row = row![
+        column![
+            text("Modelo de Chat")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+            text_input(props.provider.default_chat_model(), props.model_input)
+                .on_input(Message::AiKeyFormModelChanged)
+                .on_submit(Message::SubmitNewAiKey)
+                .padding([7, 10])
+                .size(TEXT_META)
+                .style(theme::search_input_style),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+        column![
+            text("Modelo de Transcrição")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+            text_input(
+                props.provider.default_transcription_model(),
+                props.transcription_model_input
+            )
+            .on_input(Message::AiKeyFormTranscriptionModelChanged)
+            .on_submit(Message::SubmitNewAiKey)
+            .padding([7, 10])
+            .size(TEXT_META)
+            .style(theme::search_input_style),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+    ]
+    .spacing(SPACE_SM)
+    .width(Length::Fill);
+
+    let base_url_field = column![
+        text("URL Base (opcional — para Groq, OpenRouter, Ollama)")
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        text_input(props.provider.default_base_url(), props.base_url_input)
+            .on_input(Message::AiKeyFormBaseUrlChanged)
+            .on_submit(Message::SubmitNewAiKey)
+            .padding([7, 10])
+            .size(TEXT_META)
+            .style(theme::search_input_style),
+    ]
+    .spacing(SPACE_XS);
+
+    let can_submit = !props.name_input.trim().is_empty()
+        && (is_editing_mode || !props.secret_input.trim().is_empty());
+
+    let mut form_heading = row![text(if is_editing_mode {
+        "EDITANDO CHAVE / MODELO DE IA"
+    } else {
+        "NOVA CHAVE DE IA"
+    })
+    .size(11.0)
+    .color(if is_editing_mode {
+        theme::FAVORITE_AMBER
+    } else {
+        theme::TEXT_SECONDARY
+    })]
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    if is_editing_mode {
+        form_heading = form_heading.push(space::horizontal()).push(
+            button(text("Cancelar edição").size(11.0))
+                .on_press(Message::CancelEditAiKey)
+                .padding([3, 8])
+                .style(theme::secondary_button_style),
+        );
+    }
+
+    let actions = row![
+        space::horizontal(),
+        button(text("Fechar").size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 14])
+            .style(theme::secondary_button_style),
+        button(
+            text(if is_editing_mode {
+                "Salvar Alterações"
+            } else {
+                "+ Registrar Chave"
+            })
+            .size(TEXT_BODY)
+        )
+        .on_press_maybe(can_submit.then_some(Message::SubmitNewAiKey))
+        .padding([8, 16])
+        .style(theme::primary_button_style),
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    container(
+        column![
+            header,
+            keys_list,
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            form_heading,
+            name_and_provider,
+            secret_field,
+            models_row,
+            base_url_field,
+            actions,
+        ]
+        .spacing(SPACE_SM)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(640.0))
     .style(theme::modal_card_style)
     .into()
 }

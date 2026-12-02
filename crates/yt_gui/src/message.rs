@@ -1,8 +1,13 @@
 use iced::widget::text_editor;
-use yt_core::{Channel, Folder, Video, VideoFilter};
+use yt_core::{
+    AiApiKey, AiProvider, Channel, ChatMessage, Folder, Video, VideoFilter, VideoTranscript,
+};
 use yt_db::Database;
 
-use crate::state::{FolderOption, SearchLanguage, SearchMode, ViewMode, YouTubeSearchItem};
+use crate::state::{
+    AiKeyOption, FolderOption, SearchLanguage, SearchMode, SidePanelTab, ViewMode,
+    YouTubeSearchItem,
+};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -39,6 +44,22 @@ pub enum Message {
     OpenNotesModal(String),
     NotesModalAction(text_editor::Action),
     SaveNotesModal,
+    OpenAiKeysModal,
+    StartEditAiKey(i64),
+    CancelEditAiKey,
+    AiKeyFormNameChanged(String),
+    AiKeyFormProviderSelected(AiProvider),
+    AiKeyFormSecretChanged(String),
+    AiKeyFormModelChanged(String),
+    AiKeyFormTranscriptionModelChanged(String),
+    AiKeyFormBaseUrlChanged(String),
+    SubmitNewAiKey,
+    AiKeySaved(Result<AiApiKey, String>),
+    AiKeyUpdated(Result<AiApiKey, String>),
+    SetDefaultAiKey(i64),
+    AiKeyDefaultUpdated(Result<AiApiKey, String>),
+    DeleteAiKey(i64),
+    AiKeyDeleted(Result<i64, String>),
     CloseModal,
 
     // Catalog (Folder) CRUD
@@ -75,12 +96,38 @@ pub enum Message {
     PlayerSeekRelative(f64),
     PlayerVolumeChanged(f64),
     PlayerToggleMute,
+    PlayerToggleSubtitles,
     PlayerToggleFullscreen,
     PlayerToggleNotesPanel,
     PlayerNotesAction(text_editor::Action),
     InsertTimestampNote,
     SaveVideoNotes,
     VideoNotesSaved(Result<Video, String>),
+    VideoContextLoaded {
+        video_id: String,
+        transcript: Option<VideoTranscript>,
+        chat_history: Vec<ChatMessage>,
+    },
+    SelectSidePanelTab(SidePanelTab),
+    FetchTranscript {
+        force_ai: bool,
+    },
+    TranscriptReady {
+        video_id: String,
+        result: Result<VideoTranscript, String>,
+    },
+    SelectActiveAiKey(AiKeyOption),
+    ChatInputChanged(String),
+    SendChatPrompt,
+    ChatReplyReceived {
+        video_id: String,
+        result: Result<ChatMessage, String>,
+    },
+    ClearVideoChat,
+    VideoChatCleared {
+        video_id: String,
+        result: Result<u64, String>,
+    },
     ClosePlayer,
     ToggleFavorite(String),
     FavoriteToggled(Result<Video, String>),
@@ -121,4 +168,5 @@ pub struct LibrarySnapshot {
     pub folders: Vec<Folder>,
     pub videos: Vec<Video>,
     pub channels: Vec<Channel>,
+    pub ai_keys: Vec<AiApiKey>,
 }
