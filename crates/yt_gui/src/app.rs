@@ -6,16 +6,17 @@ use std::time::Duration;
 use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
 use yt_core::{
-    active_subtitle_at, download_audio_for_transcription, extract_youtube_subtitles,
-    parse_tags_input, parse_transcript_cues, resolve_stream_url, AiApiKey, AiClient, AiProvider,
-    Channel, ChatMessage, ChatRole, Folder, NewAiApiKey, NewChannel, NewChatMessage, NewFolder,
-    SubtitleCue, ThumbnailCache, TranscriptSource, UpdateAiApiKey, Video, VideoFilter,
-    VideoTranscript, YouTubeClient,
+    active_subtitle_at, default_downloads_dir, download_audio_for_transcription,
+    download_video_locally, extract_youtube_subtitles, parse_tags_input, parse_transcript_cues,
+    resolve_stream_url, AiApiKey, AiClient, AiProvider, Channel, ChatMessage, ChatRole,
+    DownloadQuality, Folder, NewAiApiKey, NewChannel, NewChatMessage, NewFolder, SubtitleCue,
+    ThumbnailCache, TranscriptSource, UpdateAiApiKey, Video, VideoFilter, VideoTranscript,
+    YouTubeClient,
 };
 use yt_db::Database;
 
 use crate::components::{header, modals, player_view, sidebar, workspace, youtube_search};
-use crate::message::{DatabaseLoaded, LibrarySnapshot, Message};
+use crate::message::{DatabaseLoaded, JsonExportSummary, LibrarySnapshot, Message};
 use crate::player::{format_timestamp, VideoPlayer};
 use crate::state::{
     active_section_title, build_channel_list, build_folder_tree, collect_tag_counts,
@@ -104,12 +105,23 @@ enum ActiveModal {
         transcription_model_input: String,
         base_url_input: String,
     },
+    DownloadVideo {
+        video_id: String,
+        quality: DownloadQuality,
+        output_dir: String,
+        is_downloading: bool,
+        completed_path: Option<String>,
+        completed_size_bytes: Option<u64>,
+        error: Option<String>,
+    },
 }
 
 pub struct App {
     db: Option<Database>,
     db_display_path: String,
     has_youtube_api_key: bool,
+    last_download_dir: String,
+    is_exporting_json: bool,
     folders: Vec<Folder>,
     channels: Vec<Channel>,
     ai_keys: Vec<AiApiKey>,
@@ -144,10 +156,13 @@ pub struct App {
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
         let has_youtube_api_key = YouTubeClient::from_env().has_api_key();
+        let last_download_dir = default_downloads_dir().to_string_lossy().into_owned();
         let app = Self {
             db: None,
             db_display_path: "Conectando...".to_string(),
             has_youtube_api_key,
+            last_download_dir,
+            is_exporting_json: false,
             folders: Vec::new(),
             channels: Vec::new(),
             ai_keys: Vec::new(),
@@ -871,6 +886,148 @@ impl App {
             Message::AiKeyDeleted(Err(err)) => {
                 self.set_error(format!("Erro ao remover chave de IA: {err}"));
                 self.reload_library_task()
+            }
+            Message::OpenDownloadModal(video_id) => {
+                if self.videos.iter().any(|v| v.id == video_id) {
+                    self.active_modal = Some(ActiveModal::DownloadVideo {
+                        video_id,
+                        quality: DownloadQuality::Medium,
+                        output_dir: self.last_download_dir.clone(),
+                        is_downloading: false,
+                        completed_path: None,
+                        completed_size_bytes: None,
+                        error: None,
+                    });
+                }
+                Task::none()
+            }
+            Message::DownloadQualitySelected(selected) => {
+                if let Some(ActiveModal::DownloadVideo { quality, .. }) = &mut self.active_modal {
+                    *quality = selected;
+                }
+                Task::none()
+            }
+            Message::DownloadDirChanged(dir) => {
+                self.last_download_dir = dir.clone();
+                if let Some(ActiveModal::DownloadVideo { output_dir, .. }) = &mut self.active_modal
+                {
+                    *output_dir = dir;
+                }
+                Task::none()
+            }
+            Message::StartVideoDownload => {
+                let Some(ActiveModal::DownloadVideo {
+                    video_id,
+                    quality,
+                    output_dir,
+                    is_downloading,
+                    completed_path,
+                    completed_size_bytes,
+                    error,
+                }) = &mut self.active_modal
+                else {
+                    return Task::none();
+                };
+                if *is_downloading {
+                    return Task::none();
+                }
+
+                let target_id = video_id.clone();
+                let target_quality = *quality;
+                let target_dir = PathBuf::from(output_dir.trim());
+                let Some(video) = self.videos.iter().find(|v| v.id == target_id) else {
+                    return Task::none();
+                };
+                let video_url = video.url.clone();
+
+                *is_downloading = true;
+                *completed_path = None;
+                *completed_size_bytes = None;
+                *error = None;
+
+                Task::perform(
+                    async move {
+                        download_video_locally(&video_url, &target_id, target_quality, &target_dir)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::VideoDownloadFinished,
+                )
+            }
+            Message::VideoDownloadFinished(Ok(downloaded)) => {
+                let path_str = downloaded.path.to_string_lossy().into_owned();
+                let quality_label = downloaded.quality.label();
+                if let Some(ActiveModal::DownloadVideo {
+                    video_id,
+                    is_downloading,
+                    completed_path,
+                    completed_size_bytes,
+                    error,
+                    ..
+                }) = &mut self.active_modal
+                {
+                    if *video_id == downloaded.video_id {
+                        *is_downloading = false;
+                        *completed_path = Some(path_str.clone());
+                        *completed_size_bytes = Some(downloaded.size_bytes);
+                        *error = None;
+                    }
+                }
+                self.set_info(format!("Vídeo baixado ({quality_label}) em: {path_str}"));
+                Task::none()
+            }
+            Message::VideoDownloadFinished(Err(err)) => {
+                if let Some(ActiveModal::DownloadVideo {
+                    is_downloading,
+                    error,
+                    ..
+                }) = &mut self.active_modal
+                {
+                    *is_downloading = false;
+                    *error = Some(err.clone());
+                }
+                self.set_error(format!("Erro no download do vídeo: {err}"));
+                Task::none()
+            }
+            Message::OpenLocalPath(path) => Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || open::that_detached(&path))
+                        .await
+                        .map_err(|err| err.to_string())?
+                        .map_err(|err| err.to_string())
+                },
+                Message::ExternalOpenFinished,
+            ),
+            Message::ExportLibraryJson => {
+                if self.is_exporting_json {
+                    return Task::none();
+                }
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+                self.is_exporting_json = true;
+                Task::perform(
+                    export_library_to_json_file(db),
+                    Message::LibraryJsonExported,
+                )
+            }
+            Message::LibraryJsonExported(Ok(summary)) => {
+                self.is_exporting_json = false;
+                self.set_info(format!(
+                    "JSON exportado em {} ({} vídeos, {} catálogos, {} canais, {} transcrições).",
+                    summary.path,
+                    summary.videos,
+                    summary.catalogs,
+                    summary.channels,
+                    summary.transcripts
+                ));
+                Task::none()
+            }
+            Message::LibraryJsonExported(Err(err)) => {
+                self.is_exporting_json = false;
+                self.set_error(format!("Falha ao exportar JSON: {err}"));
+                Task::none()
             }
             Message::CloseModal => {
                 self.active_modal = None;
@@ -1909,6 +2066,7 @@ impl App {
             youtube_searching: self.youtube_searching,
             total_videos: self.videos.len(),
             ai_keys_count: self.ai_keys.len(),
+            is_exporting_json: self.is_exporting_json,
             is_ingesting: self.is_ingesting,
         });
 
@@ -2017,6 +2175,31 @@ impl App {
                     base_url_input,
                 });
                 modals::modal_overlay(base, modal)
+            }
+            Some(ActiveModal::DownloadVideo {
+                video_id,
+                quality,
+                output_dir,
+                is_downloading,
+                completed_path,
+                completed_size_bytes,
+                error,
+            }) => {
+                if let Some(video) = self.videos.iter().find(|v| v.id == *video_id) {
+                    let modal = modals::download_video_modal(modals::DownloadVideoModalProps {
+                        video_title: &video.title,
+                        channel_title: &video.channel_title,
+                        quality: *quality,
+                        output_dir,
+                        is_downloading: *is_downloading,
+                        completed_path: completed_path.as_deref(),
+                        completed_size_bytes: *completed_size_bytes,
+                        error: error.as_deref(),
+                    });
+                    modals::modal_overlay(base, modal)
+                } else {
+                    base
+                }
             }
             None => base,
         }
@@ -2545,6 +2728,33 @@ async fn ingest_video_url(
         .map_err(|err| err.to_string())
 }
 
+async fn export_library_to_json_file(db: Database) -> Result<JsonExportSummary, String> {
+    let export = db.export_library().await.map_err(|e| e.to_string())?;
+    let json = export.to_pretty_json().map_err(|e| e.to_string())?;
+
+    let export_dir = dirs::download_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    tokio::fs::create_dir_all(&export_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let filename = format!("beyond-youtube-export-{}.json", export.exported_at_unix);
+    let path = export_dir.join(filename);
+    tokio::fs::write(&path, json)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(JsonExportSummary {
+        path: path.to_string_lossy().into_owned(),
+        videos: export.videos.len(),
+        catalogs: export.catalogs.len(),
+        channels: export.subscribed_channels.len(),
+        transcripts: export.transcripts.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2769,5 +2979,45 @@ mod tests {
 
         let _ = app.update(Message::EscapePressed);
         assert!(app.active_playback.is_none());
+    }
+
+    #[test]
+    fn download_modal_transitions() {
+        let (mut app, _) = App::boot();
+        app.videos.push(Video {
+            id: "dQw4w9WgXcQ".to_string(),
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            title: "Demo".to_string(),
+            channel_title: "Channel".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("3:33".to_string()),
+            is_favorite: false,
+            folder_id: None,
+            notes: None,
+            tags: Vec::new(),
+            created_at: "2026-12-02 00:00:00".to_string(),
+        });
+
+        let _ = app.update(Message::OpenDownloadModal("dQw4w9WgXcQ".to_string()));
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::DownloadVideo {
+                quality: DownloadQuality::Medium,
+                ..
+            })
+        ));
+
+        let _ = app.update(Message::DownloadQualitySelected(DownloadQuality::High));
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::DownloadVideo {
+                quality: DownloadQuality::High,
+                ..
+            })
+        ));
+
+        let _ = app.update(Message::CloseModal);
+        assert!(app.active_modal.is_none());
     }
 }

@@ -3,7 +3,7 @@ use iced::widget::{
     stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length};
-use yt_core::{AiApiKey, AiProvider};
+use yt_core::{AiApiKey, AiProvider, DownloadQuality};
 
 use crate::app::{ai_key_name_input_id, modal_url_input_id};
 use crate::message::Message;
@@ -506,4 +506,161 @@ pub fn ai_keys_modal<'a>(props: AiKeysModalProps<'a>) -> Element<'a, Message> {
     .width(Length::Fixed(640.0))
     .style(theme::modal_card_style)
     .into()
+}
+
+pub struct DownloadVideoModalProps<'a> {
+    pub video_title: &'a str,
+    pub channel_title: &'a str,
+    pub quality: DownloadQuality,
+    pub output_dir: &'a str,
+    pub is_downloading: bool,
+    pub completed_path: Option<&'a str>,
+    pub completed_size_bytes: Option<u64>,
+    pub error: Option<&'a str>,
+}
+
+pub fn download_video_modal<'a>(props: DownloadVideoModalProps<'a>) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text("Baixar Vídeo Localmente")
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text(format!("{} • {}", props.video_title, props.channel_title))
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let mut quality_row = row![].spacing(SPACE_SM).width(Length::Fill);
+    for option in DownloadQuality::ALL {
+        let selected = option == props.quality;
+        quality_row = quality_row.push(
+            button(
+                text(option.label())
+                    .size(TEXT_BODY)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .on_press_maybe(
+                (!props.is_downloading).then_some(Message::DownloadQualitySelected(option)),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(theme::tag_chip_style(selected)),
+        );
+    }
+
+    let quality_section = column![
+        text("Qualidade do vídeo")
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        quality_row,
+        text(props.quality.description())
+            .size(11.0)
+            .color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(SPACE_XS)
+    .width(Length::Fill);
+
+    let dir_field = column![
+        text("Pasta de destino")
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        text_input("/caminho/para/downloads", props.output_dir)
+            .on_input(Message::DownloadDirChanged)
+            .padding([8, 10])
+            .size(TEXT_META)
+            .style(theme::search_input_style),
+    ]
+    .spacing(SPACE_XS)
+    .width(Length::Fill);
+
+    let mut content = column![header, quality_section, dir_field]
+        .spacing(SPACE_MD)
+        .width(Length::Fill);
+
+    if let Some(err) = props.error {
+        content = content.push(
+            container(text(err).size(TEXT_META).color(theme::TEXT_PRIMARY))
+                .padding(SPACE_SM)
+                .width(Length::Fill)
+                .style(theme::toast_style(true)),
+        );
+    }
+
+    if let Some(path) = props.completed_path {
+        let size_label = props
+            .completed_size_bytes
+            .filter(|size| *size > 0)
+            .map(|bytes| format!(" ({:.1} MB)", bytes as f64 / (1024.0 * 1024.0)))
+            .unwrap_or_default();
+        let folder_to_open = std::path::Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| props.output_dir.to_string());
+
+        content = content.push(
+            container(
+                column![
+                    text(format!("Download concluído{size_label}"))
+                        .size(TEXT_META)
+                        .color(theme::STATUS_OK),
+                    text(path).size(11.0).color(theme::TEXT_SECONDARY),
+                    row![
+                        button(text("Abrir Pasta").size(11.0))
+                            .on_press(Message::OpenLocalPath(folder_to_open))
+                            .padding([5, 10])
+                            .style(theme::secondary_button_style),
+                        button(text("Abrir Arquivo").size(11.0))
+                            .on_press(Message::OpenLocalPath(path.to_string()))
+                            .padding([5, 10])
+                            .style(theme::secondary_button_style),
+                    ]
+                    .spacing(SPACE_XS),
+                ]
+                .spacing(SPACE_XS),
+            )
+            .padding(SPACE_SM)
+            .width(Length::Fill)
+            .style(theme::pill_ok_style),
+        );
+    }
+
+    let can_download = !props.is_downloading && !props.output_dir.trim().is_empty();
+    let actions = row![
+        space::horizontal(),
+        button(text("Fechar").size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 14])
+            .style(theme::secondary_button_style),
+        button(
+            text(if props.is_downloading {
+                "Baixando vídeo..."
+            } else {
+                "↓ Baixar Vídeo"
+            })
+            .size(TEXT_BODY)
+            .shaping(text::Shaping::Advanced),
+        )
+        .on_press_maybe(can_download.then_some(Message::StartVideoDownload))
+        .padding([8, 16])
+        .style(theme::primary_button_style),
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    content = content.push(actions);
+
+    container(content)
+        .padding(SPACE_LG)
+        .width(Length::Fixed(560.0))
+        .style(theme::modal_card_style)
+        .into()
 }

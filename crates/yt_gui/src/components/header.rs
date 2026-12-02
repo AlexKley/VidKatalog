@@ -14,6 +14,7 @@ pub struct HeaderProps<'a> {
     pub youtube_searching: bool,
     pub total_videos: usize,
     pub ai_keys_count: usize,
+    pub is_exporting_json: bool,
     pub is_ingesting: bool,
 }
 
@@ -138,19 +139,33 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         .shaping(text::Shaping::Advanced),
     )
     .on_press(Message::OpenAiKeysModal)
-    .padding([8, 12])
+    .padding([8, 10])
+    .style(theme::secondary_button_style);
+
+    let export_json_button = button(
+        text(if props.is_exporting_json {
+            "Exportando..."
+        } else {
+            "Exportar JSON"
+        })
+        .size(TEXT_META),
+    )
+    .on_press_maybe(
+        (props.db_connected && !props.is_exporting_json).then_some(Message::ExportLibraryJson),
+    )
+    .padding([8, 10])
     .style(theme::secondary_button_style);
 
     let add_url_button = button(
         text(if props.is_ingesting {
             "Importando..."
         } else {
-            "+ Adicionar URL"
+            "+ URL"
         })
         .size(TEXT_BODY),
     )
     .on_press_maybe((!props.is_ingesting).then_some(Message::OpenAddUrlModal))
-    .padding([8, 14])
+    .padding([8, 12])
     .style(theme::primary_button_style);
 
     let count_badge = container(
@@ -175,10 +190,11 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         space::horizontal().width(Length::Fixed(4.0)),
         search_group,
         ai_keys_button,
+        export_json_button,
         add_url_button,
         count_badge,
     ]
-    .spacing(SPACE_SM)
+    .spacing(SPACE_XS)
     .align_y(Alignment::Center)
     .width(Length::Fill);
 

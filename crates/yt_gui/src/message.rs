@@ -1,6 +1,7 @@
 use iced::widget::text_editor;
 use yt_core::{
-    AiApiKey, AiProvider, Channel, ChatMessage, Folder, Video, VideoFilter, VideoTranscript,
+    AiApiKey, AiProvider, Channel, ChatMessage, DownloadQuality, DownloadedVideo, Folder, Video,
+    VideoFilter, VideoTranscript,
 };
 use yt_db::Database;
 
@@ -60,6 +61,19 @@ pub enum Message {
     AiKeyDefaultUpdated(Result<AiApiKey, String>),
     DeleteAiKey(i64),
     AiKeyDeleted(Result<i64, String>),
+
+    // Video local download modal
+    OpenDownloadModal(String),
+    DownloadQualitySelected(DownloadQuality),
+    DownloadDirChanged(String),
+    StartVideoDownload,
+    VideoDownloadFinished(Result<DownloadedVideo, String>),
+    OpenLocalPath(String),
+
+    // JSON library export
+    ExportLibraryJson,
+    LibraryJsonExported(Result<JsonExportSummary, String>),
+
     CloseModal,
 
     // Catalog (Folder) CRUD
@@ -169,4 +183,13 @@ pub struct LibrarySnapshot {
     pub videos: Vec<Video>,
     pub channels: Vec<Channel>,
     pub ai_keys: Vec<AiApiKey>,
+}
+
+#[derive(Debug, Clone)]
+pub struct JsonExportSummary {
+    pub path: String,
+    pub videos: usize,
+    pub catalogs: usize,
+    pub channels: usize,
+    pub transcripts: usize,
 }

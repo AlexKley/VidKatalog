@@ -451,6 +451,24 @@ pub struct NewChatMessage {
     pub provider_name: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryExport {
+    pub app: String,
+    pub schema_version: u32,
+    pub exported_at_unix: u64,
+    pub catalogs: Vec<Folder>,
+    pub subscribed_channels: Vec<Channel>,
+    pub videos: Vec<Video>,
+    pub transcripts: Vec<VideoTranscript>,
+    pub chat_messages: Vec<ChatMessage>,
+}
+
+impl LibraryExport {
+    pub fn to_pretty_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

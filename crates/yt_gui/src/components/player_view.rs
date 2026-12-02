@@ -411,6 +411,15 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
     .padding([6, 10])
     .style(theme::favorite_button_style(video.is_favorite));
 
+    let download_btn = button(
+        text("↓ Baixar")
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::OpenDownloadModal(video.id.clone()))
+    .padding([6, 10])
+    .style(theme::secondary_button_style);
+
     let open_browser_btn = button(
         text("↗ Navegador")
             .size(TEXT_META)
@@ -444,6 +453,7 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .width(Length::Fill),
         catalog_pill,
         fav_btn,
+        download_btn,
         open_browser_btn,
         copy_btn,
     ]

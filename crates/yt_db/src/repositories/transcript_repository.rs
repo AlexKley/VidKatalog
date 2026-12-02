@@ -85,6 +85,20 @@ impl TranscriptRepository {
         Ok(row.map(Into::into))
     }
 
+    pub async fn list_all(&self) -> DbResult<Vec<VideoTranscript>> {
+        let rows = sqlx::query_as::<_, TranscriptRow>(
+            r#"
+            SELECT video_id, content, source, language, updated_at
+            FROM video_transcripts
+            ORDER BY updated_at DESC, video_id ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
     pub async fn delete(&self, video_id: &str) -> DbResult<bool> {
         let result = sqlx::query("DELETE FROM video_transcripts WHERE video_id = ?1")
             .bind(video_id)

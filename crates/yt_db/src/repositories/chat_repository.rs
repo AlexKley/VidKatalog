@@ -77,6 +77,20 @@ impl ChatRepository {
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
+    pub async fn list_all(&self) -> DbResult<Vec<ChatMessage>> {
+        let rows = sqlx::query_as::<_, ChatMessageRow>(
+            r#"
+            SELECT id, video_id, role, content, provider_name, created_at
+            FROM video_chat_messages
+            ORDER BY video_id ASC, id ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
     pub async fn clear_for_video(&self, video_id: &str) -> DbResult<u64> {
         let result = sqlx::query("DELETE FROM video_chat_messages WHERE video_id = ?1")
             .bind(video_id)

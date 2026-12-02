@@ -118,6 +118,11 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
         .padding([5, 7])
         .style(theme::secondary_button_style);
 
+    let download_btn = button(text("↓").size(TEXT_BODY).shaping(text::Shaping::Advanced))
+        .on_press(Message::OpenDownloadModal(video.id.clone()))
+        .padding([5, 8])
+        .style(theme::secondary_button_style);
+
     let open_btn = button(text("↗").size(TEXT_BODY).shaping(text::Shaping::Advanced))
         .on_press(Message::OpenInBrowser(video.url.clone()))
         .padding([5, 8])
@@ -133,6 +138,7 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
         folder_picker,
         fav_btn,
         notes_btn,
+        download_btn,
         open_btn,
         delete_btn
     ]
@@ -222,6 +228,15 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
         .padding([6, 10])
         .style(theme::secondary_button_style);
 
+    let download_btn = button(
+        text("↓ Baixar")
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::OpenDownloadModal(video.id.clone()))
+    .padding([6, 10])
+    .style(theme::secondary_button_style);
+
     let open_btn = button(text("↗").size(TEXT_BODY).shaping(text::Shaping::Advanced))
         .on_press(Message::OpenInBrowser(video.url.clone()))
         .padding([6, 10])
@@ -245,6 +260,7 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
             folder_picker,
             fav_btn,
             notes_btn,
+            download_btn,
             open_btn,
             copy_btn,
             delete_btn
