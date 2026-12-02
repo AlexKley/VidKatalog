@@ -1,12 +1,74 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use yt_core::{Channel, Folder, Video, VideoFilter};
+use yt_core::{Channel, Folder, Video, VideoFilter, YouTubeVideoMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     Grid,
     List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchMode {
+    Local,
+    YouTube,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchLanguage {
+    All,
+    Portuguese,
+    English,
+    Spanish,
+    French,
+    German,
+    Japanese,
+}
+
+impl SearchLanguage {
+    pub const ALL: [Self; 7] = [
+        Self::All,
+        Self::Portuguese,
+        Self::English,
+        Self::Spanish,
+        Self::French,
+        Self::German,
+        Self::Japanese,
+    ];
+
+    pub fn api_code(self) -> Option<&'static str> {
+        match self {
+            Self::All => None,
+            Self::Portuguese => Some("pt"),
+            Self::English => Some("en"),
+            Self::Spanish => Some("es"),
+            Self::French => Some("fr"),
+            Self::German => Some("de"),
+            Self::Japanese => Some("ja"),
+        }
+    }
+}
+
+impl fmt::Display for SearchLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::All => "Todas as línguas",
+            Self::Portuguese => "Português (PT)",
+            Self::English => "Inglês (EN)",
+            Self::Spanish => "Espanhol (ES)",
+            Self::French => "Francês (FR)",
+            Self::German => "Alemão (DE)",
+            Self::Japanese => "Japonês (JA)",
+        };
+        f.write_str(label)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YouTubeSearchItem {
+    pub metadata: YouTubeVideoMetadata,
+    pub cached_thumb_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -16,6 +16,6 @@
 - [x] Exibir lista de vídeos salvos e filtro de Favoritos.
 
 ## Fase 4: Busca Integrada e Polimento
-- [ ] Implementar aba/modo de busca no YouTube dentro do app com botão "Salvar na Pasta".
-- [ ] Adicionar modal para colar URL direta e editar anotações do vídeo.
-- [ ] Adicionar suporte a abertura externa no navegador padrão (`open::that`).
+- [x] Implementar aba/modo de busca no YouTube dentro do app com botão "Salvar na Pasta".
+- [x] Adicionar modal para colar URL direta e editar anotações do vídeo.
+- [x] Adicionar suporte a abertura externa no navegador padrão (`open::that`).

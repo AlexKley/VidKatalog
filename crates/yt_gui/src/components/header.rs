@@ -3,12 +3,15 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::search_input_id;
 use crate::message::Message;
+use crate::state::SearchMode;
 use crate::theme::{self, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE};
 
 pub struct HeaderProps<'a> {
     pub db_display_path: &'a str,
     pub db_connected: bool,
+    pub search_mode: SearchMode,
     pub search_query: &'a str,
+    pub youtube_searching: bool,
     pub total_videos: usize,
     pub is_ingesting: bool,
 }
@@ -56,21 +59,64 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         theme::pill_neutral_style
     });
 
-    let search_input = text_input(
-        "Buscar por título, canal ou notas... (Ctrl+F)",
-        props.search_query,
-    )
-    .id(search_input_id())
-    .on_input(Message::SearchChanged)
-    .padding([8, 12])
-    .size(TEXT_BODY)
-    .width(Length::FillPortion(3))
-    .style(theme::search_input_style);
+    let mode_toggle = row![
+        button(text("Local").size(TEXT_META))
+            .on_press(Message::SetSearchMode(SearchMode::Local))
+            .padding([7, 10])
+            .style(if props.search_mode == SearchMode::Local {
+                theme::primary_button_style
+            } else {
+                theme::secondary_button_style
+            }),
+        button(text("YouTube").size(TEXT_META))
+            .on_press(Message::SetSearchMode(SearchMode::YouTube))
+            .padding([7, 10])
+            .style(if props.search_mode == SearchMode::YouTube {
+                theme::primary_button_style
+            } else {
+                theme::secondary_button_style
+            }),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center);
 
-    let mut search_group = row![search_input]
+    let placeholder = match props.search_mode {
+        SearchMode::Local => "Buscar na biblioteca (título, canal, #tag, notas)... (Ctrl+F)",
+        SearchMode::YouTube => "Buscar vídeos no YouTube... (Enter para pesquisar)",
+    };
+
+    let search_input = text_input(placeholder, props.search_query)
+        .id(search_input_id())
+        .on_input(Message::SearchChanged)
+        .on_submit(Message::SubmitSearch)
+        .padding([8, 12])
+        .size(TEXT_BODY)
+        .width(Length::Fill)
+        .style(theme::search_input_style);
+
+    let mut search_group = row![mode_toggle, search_input]
         .spacing(SPACE_XS)
         .width(Length::FillPortion(3))
         .align_y(Alignment::Center);
+
+    if props.search_mode == SearchMode::YouTube {
+        search_group = search_group.push(
+            button(
+                text(if props.youtube_searching {
+                    "Buscando..."
+                } else {
+                    "Buscar"
+                })
+                .size(TEXT_META),
+            )
+            .on_press_maybe(
+                (!props.youtube_searching && !props.search_query.trim().is_empty())
+                    .then_some(Message::SubmitSearch),
+            )
+            .padding([8, 12])
+            .style(theme::primary_button_style),
+        );
+    }
 
     if !props.search_query.is_empty() {
         search_group = search_group.push(
@@ -89,7 +135,7 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         })
         .size(TEXT_BODY),
     )
-    .on_press_maybe((!props.is_ingesting).then_some(Message::FocusQuickIngest))
+    .on_press_maybe((!props.is_ingesting).then_some(Message::OpenAddUrlModal))
     .padding([8, 14])
     .style(theme::primary_button_style);
 
@@ -112,12 +158,12 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     let content = row![
         brand,
         db_indicator,
-        space::horizontal().width(Length::Fixed(8.0)),
+        space::horizontal().width(Length::Fixed(4.0)),
         search_group,
         add_url_button,
         count_badge,
     ]
-    .spacing(SPACE_MD)
+    .spacing(SPACE_SM)
     .align_y(Alignment::Center)
     .width(Length::Fill);
 

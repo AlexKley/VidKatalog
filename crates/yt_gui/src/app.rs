@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,19 +11,21 @@ use yt_core::{
 };
 use yt_db::Database;
 
-use crate::components::{header, player_view, sidebar, workspace};
+use crate::components::{header, modals, player_view, sidebar, workspace, youtube_search};
 use crate::message::{DatabaseLoaded, LibrarySnapshot, Message};
 use crate::player::{format_timestamp, VideoPlayer};
 use crate::state::{
     active_section_title, build_channel_list, build_folder_tree, collect_tag_counts,
     folder_breadcrumb, folder_options, is_channel_subscribed, parent_folder_options,
-    visible_videos, StatusBanner, ViewMode,
+    visible_videos, FolderOption, SearchLanguage, SearchMode, StatusBanner, ViewMode,
+    YouTubeSearchItem,
 };
 use crate::theme;
 
 const APP_DATA_DIR: &str = "beyond-youtube";
 const DB_FILE_NAME: &str = "library.db";
 const PLAYER_TICK_MS: u64 = 33;
+const YOUTUBE_SEARCH_LIMIT: u8 = 20;
 
 pub fn search_input_id() -> Id {
     Id::new("search-input")
@@ -44,6 +47,10 @@ pub fn tag_editor_input_id() -> Id {
     Id::new("tag-editor-input")
 }
 
+pub fn modal_url_input_id() -> Id {
+    Id::new("modal-url-input")
+}
+
 struct ActivePlayback {
     video_id: String,
     player: Option<VideoPlayer>,
@@ -56,16 +63,37 @@ struct ActivePlayback {
     error: Option<String>,
 }
 
+enum ActiveModal {
+    AddUrl {
+        url_input: String,
+        target_catalog_id: Option<i64>,
+        tags_input: String,
+        notes_content: text_editor::Content,
+    },
+    EditNotes {
+        video_id: String,
+        notes_content: text_editor::Content,
+    },
+}
+
 pub struct App {
     db: Option<Database>,
     db_display_path: String,
+    has_youtube_api_key: bool,
     folders: Vec<Folder>,
     channels: Vec<Channel>,
     videos: Vec<Video>,
     active_filter: VideoFilter,
     active_channel: Option<String>,
     active_tag: Option<String>,
+    search_mode: SearchMode,
+    search_language: SearchLanguage,
     search_query: String,
+    youtube_searching: bool,
+    youtube_saving_all: bool,
+    youtube_results: Vec<YouTubeSearchItem>,
+    youtube_save_catalog_id: Option<i64>,
+    saving_youtube_ids: HashSet<String>,
     view_mode: ViewMode,
     show_new_folder_form: bool,
     new_folder_parent_id: Option<i64>,
@@ -77,21 +105,31 @@ pub struct App {
     quick_url_input: String,
     is_ingesting: bool,
     active_playback: Option<ActivePlayback>,
+    active_modal: Option<ActiveModal>,
     banner: Option<StatusBanner>,
 }
 
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
+        let has_youtube_api_key = YouTubeClient::from_env().has_api_key();
         let app = Self {
             db: None,
             db_display_path: "Conectando...".to_string(),
+            has_youtube_api_key,
             folders: Vec::new(),
             channels: Vec::new(),
             videos: Vec::new(),
             active_filter: VideoFilter::All,
             active_channel: None,
             active_tag: None,
+            search_mode: SearchMode::Local,
+            search_language: SearchLanguage::All,
             search_query: String::new(),
+            youtube_searching: false,
+            youtube_saving_all: false,
+            youtube_results: Vec::new(),
+            youtube_save_catalog_id: None,
+            saving_youtube_ids: HashSet::new(),
             view_mode: ViewMode::Grid,
             show_new_folder_form: false,
             new_folder_parent_id: None,
@@ -103,6 +141,7 @@ impl App {
             quick_url_input: String::new(),
             is_ingesting: false,
             active_playback: None,
+            active_modal: None,
             banner: None,
         };
 
@@ -117,6 +156,9 @@ impl App {
             if let Some(video) = self.videos.iter().find(|v| v.id == playback.video_id) {
                 return format!("BeyondYouTube — ▶ {}", video.title);
             }
+        }
+        if self.search_mode == SearchMode::YouTube {
+            return "BeyondYouTube — Buscar no YouTube".to_string();
         }
         let section = active_section_title(
             &self.folders,
@@ -138,7 +180,7 @@ impl App {
                 ..
             } if modifiers.command() => match ch.as_str() {
                 "f" | "F" => Some(Message::FocusSearch),
-                "n" | "N" => Some(Message::FocusQuickIngest),
+                "n" | "N" => Some(Message::OpenAddUrlModal),
                 _ => None,
             },
             keyboard::Event::KeyPressed {
@@ -188,6 +230,11 @@ impl App {
                         self.active_filter = VideoFilter::All;
                     }
                 }
+                if let Some(save_id) = self.youtube_save_catalog_id {
+                    if !self.folders.iter().any(|folder| folder.id == save_id) {
+                        self.youtube_save_catalog_id = None;
+                    }
+                }
                 if let Some(active_tag) = self.active_tag.as_deref() {
                     if !self
                         .videos
@@ -204,32 +251,337 @@ impl App {
                 Task::none()
             }
 
+            // Navigation & Hybrid Search
             Message::SelectFilter(filter) => {
                 let exit_fs = self.close_playback_and_exit_fullscreen();
+                self.search_mode = SearchMode::Local;
                 self.active_filter = filter;
                 self.active_channel = None;
+                if let VideoFilter::Folder(id) = filter {
+                    self.youtube_save_catalog_id = Some(id);
+                }
                 exit_fs
             }
             Message::SelectChannelFilter(channel) => {
                 let exit_fs = self.close_playback_and_exit_fullscreen();
+                self.search_mode = SearchMode::Local;
                 self.active_channel = channel;
                 exit_fs
             }
             Message::SelectTagFilter(tag) => {
                 let exit_fs = self.close_playback_and_exit_fullscreen();
+                self.search_mode = SearchMode::Local;
                 self.active_tag = tag;
                 exit_fs
+            }
+            Message::SetSearchMode(mode) => {
+                let exit_fs = self.close_playback_and_exit_fullscreen();
+                self.search_mode = mode;
+                if mode == SearchMode::YouTube {
+                    if let VideoFilter::Folder(id) = self.active_filter {
+                        self.youtube_save_catalog_id = Some(id);
+                    }
+                    return Task::batch([exit_fs, operation::focus(search_input_id())]);
+                }
+                exit_fs
+            }
+            Message::SelectSearchLanguage(language) => {
+                self.search_language = language;
+                if self.search_mode == SearchMode::YouTube
+                    && !self.youtube_searching
+                    && !self.search_query.trim().is_empty()
+                {
+                    let query = self.search_query.trim().to_string();
+                    self.youtube_searching = true;
+                    self.banner = None;
+                    return Task::perform(
+                        search_youtube_with_thumbs(query, self.search_language),
+                        Message::YouTubeSearchFinished,
+                    );
+                }
+                Task::none()
             }
             Message::SearchChanged(query) => {
                 self.search_query = query;
                 Task::none()
             }
+            Message::SubmitSearch => {
+                if self.search_mode != SearchMode::YouTube || self.youtube_searching {
+                    return Task::none();
+                }
+                let query = self.search_query.trim().to_string();
+                if query.is_empty() {
+                    return Task::none();
+                }
+                self.youtube_searching = true;
+                self.banner = None;
+                Task::perform(
+                    search_youtube_with_thumbs(query, self.search_language),
+                    Message::YouTubeSearchFinished,
+                )
+            }
+            Message::YouTubeSearchFinished(Ok(items)) => {
+                self.youtube_searching = false;
+                self.youtube_results = items;
+                Task::none()
+            }
+            Message::YouTubeSearchFinished(Err(err)) => {
+                self.youtube_searching = false;
+                self.set_error(format!("Erro na busca do YouTube: {err}"));
+                Task::none()
+            }
+            Message::SelectYouTubeSaveCatalog(option) => {
+                self.youtube_save_catalog_id = option.id;
+                Task::none()
+            }
+            Message::SaveYouTubeResult(item) => {
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+                let video_id = item.metadata.id.clone();
+                if self.saving_youtube_ids.contains(&video_id) {
+                    return Task::none();
+                }
+                self.saving_youtube_ids.insert(video_id.clone());
+                let target_catalog = self.youtube_save_catalog_id;
+
+                Task::perform(
+                    async move {
+                        let result = save_search_result(db, item, target_catalog).await;
+                        (video_id, result)
+                    },
+                    |(video_id, result)| Message::YouTubeResultSaved { video_id, result },
+                )
+            }
+            Message::YouTubeResultSaved { video_id, result } => {
+                self.saving_youtube_ids.remove(&video_id);
+                match result {
+                    Ok(video) => {
+                        let title = video.title.clone();
+                        self.videos.insert(0, video);
+                        self.set_info(format!("Vídeo \"{title}\" salvo no catálogo."));
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Falha ao salvar vídeo: {err}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::SaveAllYouTubeResults => {
+                if self.youtube_saving_all {
+                    return Task::none();
+                }
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+
+                let existing_ids: HashSet<&str> =
+                    self.videos.iter().map(|video| video.id.as_str()).collect();
+                let to_save: Vec<YouTubeSearchItem> = self
+                    .youtube_results
+                    .iter()
+                    .filter(|item| !existing_ids.contains(item.metadata.id.as_str()))
+                    .cloned()
+                    .collect();
+
+                if to_save.is_empty() {
+                    self.set_info("Todos os vídeos desta busca já estão salvos.");
+                    return Task::none();
+                }
+
+                self.youtube_saving_all = true;
+                self.banner = None;
+                let target_catalog = self.youtube_save_catalog_id;
+
+                Task::perform(
+                    save_all_search_results(db, to_save, target_catalog),
+                    Message::AllYouTubeResultsSaved,
+                )
+            }
+            Message::AllYouTubeResultsSaved(Ok(saved_videos)) => {
+                self.youtube_saving_all = false;
+                let count = saved_videos.len();
+                for video in saved_videos.into_iter().rev() {
+                    if !self.videos.iter().any(|existing| existing.id == video.id) {
+                        self.videos.insert(0, video);
+                    }
+                }
+                let target_name = self
+                    .youtube_save_catalog_id
+                    .and_then(|id| self.folders.iter().find(|f| f.id == id))
+                    .map(|f| f.name.as_str())
+                    .unwrap_or("Sem Catálogo");
+                self.set_info(format!(
+                    "{count} {} salvos em \"{target_name}\".",
+                    if count == 1 { "vídeo" } else { "vídeos" }
+                ));
+                Task::none()
+            }
+            Message::AllYouTubeResultsSaved(Err(err)) => {
+                self.youtube_saving_all = false;
+                self.set_error(format!("Erro ao salvar busca no catálogo: {err}"));
+                self.reload_library_task()
+            }
             Message::ClearSearch => {
                 self.search_query.clear();
+                if self.search_mode == SearchMode::YouTube {
+                    self.youtube_results.clear();
+                }
                 Task::none()
             }
             Message::SetViewMode(mode) => {
                 self.view_mode = mode;
+                Task::none()
+            }
+
+            // Modals (Add URL & Edit Notes)
+            Message::OpenAddUrlModal => {
+                let default_catalog = match (self.active_channel.as_ref(), self.active_filter) {
+                    (None, VideoFilter::Folder(id)) => Some(id),
+                    _ => self.youtube_save_catalog_id,
+                };
+                self.active_modal = Some(ActiveModal::AddUrl {
+                    url_input: String::new(),
+                    target_catalog_id: default_catalog,
+                    tags_input: String::new(),
+                    notes_content: text_editor::Content::new(),
+                });
+                operation::focus(modal_url_input_id())
+            }
+            Message::ModalUrlChanged(url) => {
+                if let Some(ActiveModal::AddUrl { url_input, .. }) = &mut self.active_modal {
+                    *url_input = url;
+                }
+                Task::none()
+            }
+            Message::ModalCatalogSelected(option) => {
+                if let Some(ActiveModal::AddUrl {
+                    target_catalog_id, ..
+                }) = &mut self.active_modal
+                {
+                    *target_catalog_id = option.id;
+                }
+                Task::none()
+            }
+            Message::ModalTagsChanged(tags) => {
+                if let Some(ActiveModal::AddUrl { tags_input, .. }) = &mut self.active_modal {
+                    *tags_input = tags;
+                }
+                Task::none()
+            }
+            Message::ModalNotesAction(action) => {
+                if let Some(ActiveModal::AddUrl { notes_content, .. }) = &mut self.active_modal {
+                    notes_content.perform(action);
+                }
+                Task::none()
+            }
+            Message::SubmitAddUrlModal => {
+                if self.is_ingesting {
+                    return Task::none();
+                }
+                let Some(db) = self.db.clone() else {
+                    self.set_error("Banco de dados ainda não conectado.");
+                    return Task::none();
+                };
+
+                let Some(ActiveModal::AddUrl {
+                    url_input,
+                    target_catalog_id,
+                    tags_input,
+                    notes_content,
+                }) = self.active_modal.take()
+                else {
+                    return Task::none();
+                };
+
+                let raw_url = url_input.trim().to_string();
+                if raw_url.is_empty() {
+                    self.active_modal = Some(ActiveModal::AddUrl {
+                        url_input,
+                        target_catalog_id,
+                        tags_input,
+                        notes_content,
+                    });
+                    return Task::none();
+                }
+
+                let tags = parse_tags_input(&tags_input);
+                let raw_notes = notes_content.text();
+                let notes = if raw_notes.trim().is_empty() {
+                    None
+                } else {
+                    Some(raw_notes)
+                };
+
+                self.is_ingesting = true;
+                self.banner = None;
+
+                Task::perform(
+                    ingest_video_url(db, raw_url, target_catalog_id, tags, notes),
+                    Message::VideoIngested,
+                )
+            }
+            Message::OpenNotesModal(video_id) => {
+                if let Some(video) = self.videos.iter().find(|v| v.id == video_id) {
+                    let initial = video.notes.as_deref().unwrap_or_default();
+                    self.active_modal = Some(ActiveModal::EditNotes {
+                        video_id,
+                        notes_content: text_editor::Content::with_text(initial),
+                    });
+                }
+                Task::none()
+            }
+            Message::NotesModalAction(action) => {
+                if let Some(ActiveModal::EditNotes { notes_content, .. }) = &mut self.active_modal {
+                    notes_content.perform(action);
+                }
+                Task::none()
+            }
+            Message::SaveNotesModal => {
+                let Some(ActiveModal::EditNotes {
+                    video_id,
+                    notes_content,
+                }) = self.active_modal.take()
+                else {
+                    return Task::none();
+                };
+
+                let raw = notes_content.text();
+                let normalized = if raw.trim().is_empty() {
+                    None
+                } else {
+                    Some(raw)
+                };
+
+                if let Some(video) = self.videos.iter_mut().find(|v| v.id == video_id) {
+                    video.notes = normalized.clone();
+                }
+                if let Some(playback) = self.active_playback.as_mut() {
+                    if playback.video_id == video_id {
+                        playback.notes_content =
+                            text_editor::Content::with_text(normalized.as_deref().unwrap_or(""));
+                        playback.notes_dirty = false;
+                    }
+                }
+
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                self.set_info("Anotações salvas.");
+                Task::perform(
+                    async move {
+                        db.videos()
+                            .update_notes(&video_id, normalized)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::VideoNotesSaved,
+                )
+            }
+            Message::CloseModal => {
+                self.active_modal = None;
                 Task::none()
             }
 
@@ -287,8 +639,10 @@ impl App {
                 let name = folder.name.clone();
                 let is_sub = folder.parent_id.is_some();
                 let exit_fs = self.close_playback_and_exit_fullscreen();
+                self.search_mode = SearchMode::Local;
                 self.active_channel = None;
                 self.active_filter = VideoFilter::Folder(folder.id);
+                self.youtube_save_catalog_id = Some(folder.id);
                 self.folders.push(folder);
                 self.set_info(if is_sub {
                     format!("Subcatálogo \"{name}\" criado.")
@@ -466,6 +820,7 @@ impl App {
                 let url = video.url.clone();
                 let initial_notes = video.notes.as_deref().unwrap_or_default();
 
+                self.search_mode = SearchMode::Local;
                 self.editing_tags_video_id = None;
                 self.tag_input.clear();
                 self.active_playback = Some(ActivePlayback {
@@ -826,6 +1181,21 @@ impl App {
                 clipboard::write(url)
             }
 
+            Message::OpenInBrowser(url) => Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || open::that_detached(&url))
+                        .await
+                        .map_err(|err| err.to_string())?
+                        .map_err(|err| err.to_string())
+                },
+                Message::ExternalOpenFinished,
+            ),
+            Message::ExternalOpenFinished(Ok(())) => Task::none(),
+            Message::ExternalOpenFinished(Err(err)) => {
+                self.set_error(format!("Não foi possível abrir o navegador: {err}"));
+                Task::none()
+            }
+
             Message::DeleteVideo(video_id) => {
                 let exit_fs = if self
                     .active_playback
@@ -864,10 +1234,6 @@ impl App {
                 self.reload_library_task()
             }
 
-            Message::FocusQuickIngest => {
-                let exit_fs = self.close_playback_and_exit_fullscreen();
-                Task::batch([exit_fs, operation::focus(quick_url_input_id())])
-            }
             Message::QuickUrlChanged(url) => {
                 self.quick_url_input = url;
                 Task::none()
@@ -890,7 +1256,7 @@ impl App {
                 self.banner = None;
 
                 Task::perform(
-                    ingest_video_url(db, raw_url, target_folder),
+                    ingest_video_url(db, raw_url, target_folder, Vec::new(), None),
                     Message::VideoIngested,
                 )
             }
@@ -913,7 +1279,10 @@ impl App {
                 Task::batch([exit_fs, operation::focus(search_input_id())])
             }
             Message::EscapePressed => {
-                if self.editing_tags_video_id.is_some() {
+                if self.active_modal.is_some() {
+                    self.active_modal = None;
+                    Task::none()
+                } else if self.editing_tags_video_id.is_some() {
                     self.editing_tags_video_id = None;
                     self.tag_input.clear();
                     Task::none()
@@ -976,7 +1345,9 @@ impl App {
         let top_bar = header::view(header::HeaderProps {
             db_display_path: &self.db_display_path,
             db_connected: self.db.is_some(),
+            search_mode: self.search_mode,
             search_query: &self.search_query,
+            youtube_searching: self.youtube_searching,
             total_videos: self.videos.len(),
             is_ingesting: self.is_ingesting,
         });
@@ -1002,21 +1373,68 @@ impl App {
             .active_playback
             .as_ref()
             .and_then(|playback| self.player_element(playback))
-            .unwrap_or_else(|| self.workspace_element());
+            .unwrap_or_else(|| {
+                if self.search_mode == SearchMode::YouTube {
+                    self.youtube_search_element()
+                } else {
+                    self.workspace_element()
+                }
+            });
 
         let body = row![left_sidebar, main_area]
             .width(Length::Fill)
             .height(Length::Fill);
 
-        container(
+        let base = container(
             column![top_bar, body]
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::app_root_style)
-        .into()
+        .style(theme::app_root_style);
+
+        match &self.active_modal {
+            Some(ActiveModal::AddUrl {
+                url_input,
+                target_catalog_id,
+                tags_input,
+                notes_content,
+            }) => {
+                let options = folder_options(&self.folders);
+                let selected_catalog = options
+                    .iter()
+                    .find(|opt| opt.id == *target_catalog_id)
+                    .cloned()
+                    .unwrap_or_else(FolderOption::unfiled);
+
+                let modal = modals::add_url_modal(modals::AddUrlModalProps {
+                    url_input,
+                    folder_options: options,
+                    selected_catalog,
+                    tags_input,
+                    notes_content,
+                    is_ingesting: self.is_ingesting,
+                });
+                modals::modal_overlay(base, modal)
+            }
+            Some(ActiveModal::EditNotes {
+                video_id,
+                notes_content,
+            }) => {
+                if let Some(video) = self.videos.iter().find(|v| v.id == *video_id) {
+                    let modal = modals::edit_notes_modal(modals::EditNotesModalProps {
+                        video_title: &video.title,
+                        channel_title: &video.channel_title,
+                        notes_content,
+                    });
+                    modals::modal_overlay(base, modal)
+                } else {
+                    base.into()
+                }
+            }
+            None => base.into(),
+        }
     }
 
     fn player_element<'a>(&'a self, playback: &'a ActivePlayback) -> Option<Element<'a, Message>> {
@@ -1057,6 +1475,32 @@ impl App {
             editing_tags: self.editing_tags_video_id.as_deref() == Some(video.id.as_str()),
             tag_input: &self.tag_input,
         }))
+    }
+
+    fn youtube_search_element(&self) -> Element<'_, Message> {
+        let options = folder_options(&self.folders);
+        let selected_save_catalog = options
+            .iter()
+            .find(|opt| opt.id == self.youtube_save_catalog_id)
+            .cloned()
+            .unwrap_or_else(FolderOption::unfiled);
+
+        let saved_video_ids: HashSet<&str> = self.videos.iter().map(|v| v.id.as_str()).collect();
+
+        youtube_search::view(youtube_search::YouTubeSearchProps {
+            query: &self.search_query,
+            max_results: YOUTUBE_SEARCH_LIMIT,
+            selected_language: self.search_language,
+            has_api_key: self.has_youtube_api_key,
+            is_searching: self.youtube_searching,
+            is_saving_all: self.youtube_saving_all,
+            results: &self.youtube_results,
+            saved_video_ids,
+            saving_video_ids: &self.saving_youtube_ids,
+            folder_options: options,
+            selected_save_catalog,
+            banner: self.banner.as_ref(),
+        })
     }
 
     fn workspace_element(&self) -> Element<'_, Message> {
@@ -1189,10 +1633,115 @@ async fn load_library_snapshot(db: Database) -> Result<LibrarySnapshot, String> 
     })
 }
 
+async fn search_youtube_with_thumbs(
+    query: String,
+    language: SearchLanguage,
+) -> Result<Vec<YouTubeSearchItem>, String> {
+    let client = YouTubeClient::from_env();
+    let results = client
+        .search_videos_with_language(&query, YOUTUBE_SEARCH_LIMIT, language.api_code())
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let cache = ThumbnailCache::default_local().ok();
+    let mut join_set = tokio::task::JoinSet::new();
+
+    for (index, metadata) in results.into_iter().enumerate() {
+        let cache_clone = cache.clone();
+        join_set.spawn(async move {
+            let cached_thumb_path = match (&cache_clone, &metadata.thumbnail_url) {
+                (Some(cache), Some(url)) => cache
+                    .get_or_download(&metadata.id, url)
+                    .await
+                    .ok()
+                    .map(|path| path.to_string_lossy().into_owned()),
+                _ => None,
+            };
+            (
+                index,
+                YouTubeSearchItem {
+                    metadata,
+                    cached_thumb_path,
+                },
+            )
+        });
+    }
+
+    let mut ordered = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            ordered.push(item);
+        }
+    }
+    ordered.sort_by_key(|(index, _)| *index);
+
+    Ok(ordered.into_iter().map(|(_, item)| item).collect())
+}
+
+async fn save_all_search_results(
+    db: Database,
+    items: Vec<YouTubeSearchItem>,
+    folder_id: Option<i64>,
+) -> Result<Vec<Video>, String> {
+    let mut saved = Vec::new();
+    for item in items {
+        if db
+            .videos()
+            .get_by_id(&item.metadata.id)
+            .await
+            .map_err(|err| err.to_string())?
+            .is_some()
+        {
+            continue;
+        }
+        let video = save_search_result(db.clone(), item, folder_id).await?;
+        saved.push(video);
+    }
+    Ok(saved)
+}
+
+async fn save_search_result(
+    db: Database,
+    item: YouTubeSearchItem,
+    folder_id: Option<i64>,
+) -> Result<Video, String> {
+    if let Some(existing) = db
+        .videos()
+        .get_by_id(&item.metadata.id)
+        .await
+        .map_err(|err| err.to_string())?
+    {
+        return Err(format!("vídeo \"{}\" já está salvo.", existing.title));
+    }
+
+    let local_thumb_path = match item.cached_thumb_path {
+        Some(path) => Some(path),
+        None => match (
+            &item.metadata.thumbnail_url,
+            ThumbnailCache::default_local(),
+        ) {
+            (Some(thumb_url), Ok(cache)) => cache
+                .get_or_download(&item.metadata.id, thumb_url)
+                .await
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned()),
+            _ => None,
+        },
+    };
+
+    let new_video = item.metadata.into_new_video(folder_id, local_thumb_path);
+    db.videos()
+        .create(new_video)
+        .await
+        .map_err(|err| err.to_string())
+}
+
 async fn ingest_video_url(
     db: Database,
     raw_url: String,
     folder_id: Option<i64>,
+    tags: Vec<String>,
+    notes: Option<String>,
 ) -> Result<Video, String> {
     let client = YouTubeClient::from_env();
     let metadata = client
@@ -1218,7 +1767,10 @@ async fn ingest_video_url(
         _ => None,
     };
 
-    let new_video = metadata.into_new_video(folder_id, local_thumb_path);
+    let mut new_video = metadata.into_new_video(folder_id, local_thumb_path);
+    new_video.tags = tags;
+    new_video.notes = notes;
+
     db.videos()
         .create(new_video)
         .await
@@ -1236,8 +1788,20 @@ mod tests {
 
         assert_eq!(app.active_filter, VideoFilter::All);
         assert_eq!(app.view_mode, ViewMode::Grid);
+        assert_eq!(app.search_mode, SearchMode::Local);
+
+        let _ = app.update(Message::SetSearchMode(SearchMode::YouTube));
+        assert_eq!(app.search_mode, SearchMode::YouTube);
+        assert_eq!(app.search_language, SearchLanguage::All);
+        assert_eq!(YOUTUBE_SEARCH_LIMIT, 20);
+        assert_eq!(app.title(), "BeyondYouTube — Buscar no YouTube");
+
+        let _ = app.update(Message::SelectSearchLanguage(SearchLanguage::English));
+        assert_eq!(app.search_language, SearchLanguage::English);
+        assert_eq!(app.search_language.api_code(), Some("en"));
 
         let _ = app.update(Message::SelectFilter(VideoFilter::Favorites));
+        assert_eq!(app.search_mode, SearchMode::Local);
         assert_eq!(app.active_filter, VideoFilter::Favorites);
         assert_eq!(app.title(), "BeyondYouTube — Favoritos");
 
@@ -1256,6 +1820,44 @@ mod tests {
 
         let _ = app.update(Message::SelectNewFolderParent(FolderOption::root_parent()));
         assert_eq!(app.new_folder_parent_id, None);
+    }
+
+    #[test]
+    fn modals_open_edit_and_dismiss_cleanly() {
+        let (mut app, _) = App::boot();
+        app.videos.push(Video {
+            id: "dQw4w9WgXcQ".to_string(),
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            title: "Demo".to_string(),
+            channel_title: "Channel".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("3:33".to_string()),
+            is_favorite: false,
+            folder_id: None,
+            notes: Some("Nota original".to_string()),
+            tags: Vec::new(),
+            created_at: "2026-12-02 00:00:00".to_string(),
+        });
+
+        let _ = app.update(Message::OpenAddUrlModal);
+        assert!(matches!(app.active_modal, Some(ActiveModal::AddUrl { .. })));
+
+        let _ = app.update(Message::ModalUrlChanged(
+            "https://youtu.be/dQw4w9WgXcQ".to_string(),
+        ));
+        let _ = app.update(Message::ModalTagsChanged("rust, iced".to_string()));
+        let _ = app.update(Message::EscapePressed);
+        assert!(app.active_modal.is_none());
+
+        let _ = app.update(Message::OpenNotesModal("dQw4w9WgXcQ".to_string()));
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::EditNotes { .. })
+        ));
+        let _ = app.update(Message::SaveNotesModal);
+        assert!(app.active_modal.is_none());
+        assert_eq!(app.videos[0].notes.as_deref(), Some("Nota original"));
     }
 
     #[test]

@@ -110,23 +110,35 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
             .shaping(text::Shaping::Advanced),
     )
     .on_press(Message::ToggleFavorite(video.id.clone()))
-    .padding([5, 9])
+    .padding([5, 8])
     .style(theme::favorite_button_style(video.is_favorite));
 
-    let copy_btn = button(text("Copiar").size(TEXT_META))
-        .on_press(Message::CopyVideoUrl(video.url.clone()))
+    let notes_btn = button(text("Notas").size(TEXT_META))
+        .on_press(Message::OpenNotesModal(video.id.clone()))
+        .padding([5, 7])
+        .style(theme::secondary_button_style);
+
+    let open_btn = button(text("↗").size(TEXT_BODY).shaping(text::Shaping::Advanced))
+        .on_press(Message::OpenInBrowser(video.url.clone()))
         .padding([5, 8])
         .style(theme::secondary_button_style);
 
     let delete_btn = button(text("×").size(TEXT_BODY).shaping(text::Shaping::Advanced))
         .on_press(Message::DeleteVideo(video.id.clone()))
-        .padding([5, 9])
+        .padding([5, 8])
         .style(theme::danger_icon_button_style);
 
-    let footer = row![play_btn, folder_picker, fav_btn, copy_btn, delete_btn]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
+    let footer = row![
+        play_btn,
+        folder_picker,
+        fav_btn,
+        notes_btn,
+        open_btn,
+        delete_btn
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
 
     body = body.push(footer);
 
@@ -205,7 +217,17 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
     .padding([6, 10])
     .style(theme::favorite_button_style(video.is_favorite));
 
-    let copy_btn = button(text("Copiar Link").size(TEXT_META))
+    let notes_btn = button(text("Notas").size(TEXT_META))
+        .on_press(Message::OpenNotesModal(video.id.clone()))
+        .padding([6, 10])
+        .style(theme::secondary_button_style);
+
+    let open_btn = button(text("↗").size(TEXT_BODY).shaping(text::Shaping::Advanced))
+        .on_press(Message::OpenInBrowser(video.url.clone()))
+        .padding([6, 10])
+        .style(theme::secondary_button_style);
+
+    let copy_btn = button(text("Copiar").size(TEXT_META))
         .on_press(Message::CopyVideoUrl(video.url.clone()))
         .padding([6, 10])
         .style(theme::secondary_button_style);
@@ -222,10 +244,12 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
             play_btn,
             folder_picker,
             fav_btn,
+            notes_btn,
+            open_btn,
             copy_btn,
             delete_btn
         ]
-        .spacing(SPACE_MD)
+        .spacing(SPACE_SM)
         .align_y(Alignment::Center)
         .width(Length::Fill),
     )

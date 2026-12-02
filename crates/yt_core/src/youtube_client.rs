@@ -70,6 +70,16 @@ impl YouTubeClient {
         query: &str,
         max_results: u8,
     ) -> CoreResult<Vec<YouTubeVideoMetadata>> {
+        self.search_videos_with_language(query, max_results, None)
+            .await
+    }
+
+    pub async fn search_videos_with_language(
+        &self,
+        query: &str,
+        max_results: u8,
+        relevance_language: Option<&str>,
+    ) -> CoreResult<Vec<YouTubeVideoMetadata>> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -78,16 +88,25 @@ impl YouTubeClient {
         let api_key = self.api_key.as_deref().ok_or(CoreError::MissingApiKey)?;
         let limit = max_results.clamp(1, 50).to_string();
 
+        let mut query_params: Vec<(&str, &str)> = vec![
+            ("part", "snippet"),
+            ("type", "video"),
+            ("q", trimmed),
+            ("maxResults", limit.as_str()),
+            ("key", api_key),
+        ];
+
+        if let Some(lang) = relevance_language
+            .map(str::trim)
+            .filter(|lang| !lang.is_empty())
+        {
+            query_params.push(("relevanceLanguage", lang));
+        }
+
         let response = self
             .http
             .get(format!("{}/search", self.api_base_url))
-            .query(&[
-                ("part", "snippet"),
-                ("type", "video"),
-                ("q", trimmed),
-                ("maxResults", limit.as_str()),
-                ("key", api_key),
-            ])
+            .query(&query_params)
             .send()
             .await?;
 
@@ -583,5 +602,46 @@ mod tests {
         );
         let err = client.fetch_video_by_id("dQw4w9WgXcQ").await.unwrap_err();
         assert!(matches!(err, CoreError::VideoNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn search_videos_with_language_appends_relevance_language_query_param() {
+        let base_url = spawn_mock_server(|path| {
+            if path.starts_with("/search?") && path.contains("relevanceLanguage=en") {
+                (
+                    200,
+                    r#"{
+                        "items": [
+                            {
+                                "id": { "videoId": "dQw4w9WgXcQ" },
+                                "snippet": {
+                                    "title": "English Rust Talk",
+                                    "channelTitle": "RustConf"
+                                }
+                            }
+                        ]
+                    }"#
+                    .to_string(),
+                )
+            } else if path.starts_with("/videos?") {
+                (200, r#"{"items": []}"#.to_string())
+            } else {
+                (400, "missing relevanceLanguage".to_string())
+            }
+        })
+        .await;
+
+        let client = YouTubeClient::with_base_urls(
+            Some("test-key".to_string()),
+            &base_url,
+            format!("{base_url}/oembed"),
+        );
+
+        let results = client
+            .search_videos_with_language("rust", 20, Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "English Rust Talk");
     }
 }

@@ -114,6 +114,31 @@ pub fn player_stage_style(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn modal_backdrop_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.72).into()),
+        ..Default::default()
+    }
+}
+
+pub fn modal_card_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG_SURFACE.into()),
+        border: Border {
+            color: BORDER_SUBTLE,
+            width: 1.0,
+            radius: Radius::from(12.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
+        },
+        text_color: Some(TEXT_PRIMARY),
+        ..Default::default()
+    }
+}
+
 pub fn inset_panel_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(BG_PRIMARY.into()),

@@ -335,6 +335,15 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
     .padding([6, 10])
     .style(theme::favorite_button_style(video.is_favorite));
 
+    let open_browser_btn = button(
+        text("↗ Navegador")
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::OpenInBrowser(video.url.clone()))
+    .padding([6, 10])
+    .style(theme::secondary_button_style);
+
     let copy_btn = button(text("Copiar Link").size(TEXT_META))
         .on_press(Message::CopyVideoUrl(video.url.clone()))
         .padding([6, 10])
@@ -359,6 +368,7 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .width(Length::Fill),
         catalog_pill,
         fav_btn,
+        open_browser_btn,
         copy_btn,
     ]
     .spacing(SPACE_MD)

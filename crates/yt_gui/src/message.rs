@@ -2,20 +2,44 @@ use iced::widget::text_editor;
 use yt_core::{Channel, Folder, Video, VideoFilter};
 use yt_db::Database;
 
-use crate::state::{FolderOption, ViewMode};
+use crate::state::{FolderOption, SearchLanguage, SearchMode, ViewMode, YouTubeSearchItem};
 
 #[derive(Debug, Clone)]
 pub enum Message {
     DatabaseReady(Result<DatabaseLoaded, String>),
     LibraryReloaded(Result<LibrarySnapshot, String>),
 
-    // Navigation & view controls
+    // Navigation & hybrid search controls
     SelectFilter(VideoFilter),
     SelectChannelFilter(Option<String>),
     SelectTagFilter(Option<String>),
+    SetSearchMode(SearchMode),
+    SelectSearchLanguage(SearchLanguage),
     SearchChanged(String),
+    SubmitSearch,
     ClearSearch,
     SetViewMode(ViewMode),
+    YouTubeSearchFinished(Result<Vec<YouTubeSearchItem>, String>),
+    SelectYouTubeSaveCatalog(FolderOption),
+    SaveYouTubeResult(YouTubeSearchItem),
+    YouTubeResultSaved {
+        video_id: String,
+        result: Result<Video, String>,
+    },
+    SaveAllYouTubeResults,
+    AllYouTubeResultsSaved(Result<Vec<Video>, String>),
+
+    // Modals (Add URL & Edit Notes)
+    OpenAddUrlModal,
+    ModalUrlChanged(String),
+    ModalCatalogSelected(FolderOption),
+    ModalTagsChanged(String),
+    ModalNotesAction(text_editor::Action),
+    SubmitAddUrlModal,
+    OpenNotesModal(String),
+    NotesModalAction(text_editor::Action),
+    SaveNotesModal,
+    CloseModal,
 
     // Catalog (Folder) CRUD
     ToggleNewFolderForm {
@@ -69,11 +93,12 @@ pub enum Message {
     RemoveTag(String, String),
     VideoTagsUpdated(Result<Video, String>),
     CopyVideoUrl(String),
+    OpenInBrowser(String),
+    ExternalOpenFinished(Result<(), String>),
     DeleteVideo(String),
     VideoDeleted(Result<String, String>),
 
     // Quick URL ingest bar
-    FocusQuickIngest,
     QuickUrlChanged(String),
     SubmitQuickUrl,
     VideoIngested(Result<Video, String>),
