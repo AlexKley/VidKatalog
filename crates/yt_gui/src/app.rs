@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
@@ -17,7 +17,7 @@ use yt_core::{
 };
 use yt_db::Database;
 
-use crate::components::{header, modals, player_view, sidebar, workspace, youtube_search};
+use crate::components::{header, modals, player_view, sidebar, splash, workspace, youtube_search};
 use crate::message::{DatabaseLoaded, JsonExportSummary, LibrarySnapshot, Message};
 use crate::player::{format_timestamp, VideoPlayer};
 use crate::state::{
@@ -32,6 +32,8 @@ const APP_DATA_DIR: &str = "vidkatalog";
 const LEGACY_APP_DATA_DIR: &str = "beyond-youtube";
 const DB_FILE_NAME: &str = "library.db";
 const PLAYER_TICK_MS: u64 = 33;
+const SPLASH_DURATION_MS: u64 = 1400;
+const SPLASH_TICK_MS: u64 = 33;
 const YOUTUBE_SEARCH_LIMIT: u8 = 21;
 
 pub fn search_input_id() -> Id {
@@ -162,6 +164,11 @@ pub struct App {
     active_playback: Option<ActivePlayback>,
     active_modal: Option<ActiveModal>,
     banner: Option<StatusBanner>,
+    show_splash: bool,
+    splash_started_at: Instant,
+    splash_progress: f32,
+    splash_timer_done: bool,
+    db_initialized: bool,
 }
 
 impl App {
@@ -205,11 +212,24 @@ impl App {
             active_playback: None,
             active_modal: None,
             banner: None,
+            show_splash: true,
+            splash_started_at: Instant::now(),
+            splash_progress: 0.08,
+            splash_timer_done: false,
+            db_initialized: false,
         };
 
         (
             app,
-            Task::perform(initialize_database(), Message::DatabaseReady),
+            Task::batch([
+                Task::perform(initialize_database(), Message::DatabaseReady),
+                Task::perform(
+                    async {
+                        tokio::time::sleep(Duration::from_millis(SPLASH_DURATION_MS)).await;
+                    },
+                    |_| Message::SplashMinDurationElapsed,
+                ),
+            ]),
         )
     }
 
@@ -263,20 +283,47 @@ impl App {
             .and_then(|playback| playback.player.as_ref())
             .is_some();
 
-        if has_active_player {
-            Subscription::batch([
-                keys,
-                time::every(Duration::from_millis(PLAYER_TICK_MS)).map(|_| Message::PlayerTick),
-            ])
-        } else {
-            keys
+        let mut subs = vec![keys];
+        if self.show_splash {
+            subs.push(
+                time::every(Duration::from_millis(SPLASH_TICK_MS)).map(|_| Message::SplashTick),
+            );
         }
+        if has_active_player {
+            subs.push(
+                time::every(Duration::from_millis(PLAYER_TICK_MS)).map(|_| Message::PlayerTick),
+            );
+        }
+        Subscription::batch(subs)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::SplashTick => {
+                if self.show_splash {
+                    let elapsed = self.splash_started_at.elapsed().as_secs_f32()
+                        / (SPLASH_DURATION_MS as f32 / 1000.0);
+                    self.splash_progress = elapsed.clamp(0.08, 1.0);
+                }
+                Task::none()
+            }
+            Message::SplashMinDurationElapsed => {
+                self.splash_timer_done = true;
+                self.splash_progress = 1.0;
+                if self.db_initialized {
+                    self.show_splash = false;
+                }
+                Task::none()
+            }
+            Message::DismissSplash => {
+                if self.db_initialized {
+                    self.show_splash = false;
+                }
+                Task::none()
+            }
             Message::DatabaseReady(Ok(loaded)) => {
                 self.db = Some(loaded.db);
+                self.db_initialized = true;
                 self.folders = loaded.snapshot.folders;
                 self.videos = loaded.snapshot.videos;
                 self.channels = loaded.snapshot.channels;
@@ -286,10 +333,17 @@ impl App {
                     self.i18n = I18n::load();
                 }
                 self.sync_selected_ai_key();
+                if self.splash_timer_done {
+                    self.show_splash = false;
+                }
                 Task::none()
             }
             Message::DatabaseReady(Err(err)) => {
+                self.db_initialized = true;
                 self.set_error(format!("Falha ao inicializar SQLite: {err}"));
+                if self.splash_timer_done {
+                    self.show_splash = false;
+                }
                 Task::none()
             }
             Message::LibraryReloaded(Ok(snapshot)) => {
@@ -2194,7 +2248,10 @@ impl App {
                 Task::batch([exit_fs, operation::focus(search_input_id())])
             }
             Message::EscapePressed => {
-                if self.settings_menu_open {
+                if self.show_splash && self.db_initialized {
+                    self.show_splash = false;
+                    Task::none()
+                } else if self.settings_menu_open {
                     self.settings_menu_open = false;
                     Task::none()
                 } else if self.active_modal.is_some() {
@@ -2245,6 +2302,14 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if self.show_splash {
+            return splash::view(splash::SplashProps {
+                i18n: &self.i18n,
+                progress: self.splash_progress,
+                db_ready: self.db_initialized,
+            });
+        }
+
         // True full-bleed fullscreen player mode (hides top bar and sidebar)
         if let Some(playback) = &self.active_playback {
             if playback.is_fullscreen {
@@ -3057,11 +3122,39 @@ async fn export_library_to_json_file(db: Database) -> Result<JsonExportSummary, 
         .await
         .map_err(|e| e.to_string())?;
 
-    let filename = format!("vidkatalog-export-{}.json", export.exported_at_unix);
-    let path = export_dir.join(filename);
-    tokio::fs::write(&path, json)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut path = None;
+    for attempt in 0..100u32 {
+        let filename = if attempt == 0 {
+            format!("vidkatalog-export-{}.json", export.exported_at_unix)
+        } else {
+            format!(
+                "vidkatalog-export-{}-{attempt}.json",
+                export.exported_at_unix
+            )
+        };
+        let candidate = export_dir.join(filename);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+                file.sync_all().map_err(|e| e.to_string())?;
+                path = Some(candidate);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+
+    let path =
+        path.ok_or_else(|| "não foi possível criar arquivo de exportação único".to_string())?;
 
     Ok(JsonExportSummary {
         path: path.to_string_lossy().into_owned(),
@@ -3867,5 +3960,49 @@ mod tests {
         assert!(validate_local_open_path(script.to_str().unwrap()).is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn splash_screen_waits_for_both_db_and_timer_and_allows_dismiss_once_ready() {
+        // Case 1: Timer finishes before DB -> stays visible until DB finishes
+        let (mut app, _) = App::boot();
+        assert!(app.show_splash);
+        assert!(!app.db_initialized);
+        assert!(!app.splash_timer_done);
+
+        let _ = app.update(Message::DismissSplash);
+        assert!(app.show_splash, "cannot dismiss splash before DB init");
+
+        let _ = app.update(Message::SplashMinDurationElapsed);
+        assert!(app.splash_timer_done);
+        assert!(app.show_splash, "must wait for DB ready");
+
+        let _ = app.update(Message::DatabaseReady(Err("mock".to_string())));
+        assert!(app.db_initialized);
+        assert!(
+            !app.show_splash,
+            "splash closes once both timer and DB complete"
+        );
+
+        // Case 2: DB finishes before timer -> allows early click/Esc dismiss or closes on timer
+        let (mut app2, _) = App::boot();
+        let _ = app2.update(Message::DatabaseReady(Err("mock".to_string())));
+        assert!(app2.db_initialized);
+        assert!(
+            app2.show_splash,
+            "holds splash until minimum duration elapses"
+        );
+
+        let _ = app2.update(Message::SplashTick);
+        assert!(app2.splash_progress >= 0.08 && app2.splash_progress <= 1.0);
+
+        let _ = app2.update(Message::DismissSplash);
+        assert!(!app2.show_splash, "click dismisses splash once DB is ready");
+
+        // Case 3: Escape dismisses splash when DB is ready
+        let (mut app3, _) = App::boot();
+        let _ = app3.update(Message::DatabaseReady(Err("mock".to_string())));
+        let _ = app3.update(Message::EscapePressed);
+        assert!(!app3.show_splash);
     }
 }

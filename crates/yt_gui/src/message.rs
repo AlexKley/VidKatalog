@@ -12,6 +12,9 @@ use crate::state::{
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    SplashTick,
+    SplashMinDurationElapsed,
+    DismissSplash,
     DatabaseReady(Result<DatabaseLoaded, String>),
     LibraryReloaded(Result<LibrarySnapshot, String>),
 

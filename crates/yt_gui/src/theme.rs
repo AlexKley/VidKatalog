@@ -1,6 +1,8 @@
 use iced::border::Radius;
 use iced::theme::Palette;
-use iced::widget::{button, container, pick_list, rule, scrollable, text_editor, text_input};
+use iced::widget::{
+    button, container, pick_list, progress_bar, rule, scrollable, text_editor, text_input,
+};
 use iced::{Border, Color, Shadow, Theme, Vector};
 
 // Design tokens from docs/06_Design_System.md (Dark Mode Nativo)
@@ -58,6 +60,26 @@ pub fn brand_logo_container_style(_theme: &Theme) -> container::Style {
             radius: Radius::from(RADIUS_MD),
         },
         ..Default::default()
+    }
+}
+
+pub fn splash_root_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgb8(0x23, 0x28, 0x2E).into()),
+        text_color: Some(TEXT_PRIMARY),
+        ..Default::default()
+    }
+}
+
+pub fn splash_progress_bar_style(_theme: &Theme) -> progress_bar::Style {
+    progress_bar::Style {
+        background: Color::from_rgb8(0x16, 0x1A, 0x1F).into(),
+        bar: Color::from_rgb8(0x1F, 0xB5, 0xC9).into(),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: Radius::from(999.0),
+        },
     }
 }
 

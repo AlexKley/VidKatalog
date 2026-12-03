@@ -144,7 +144,10 @@
 
     "help.section6_title": "6. Keyboard Shortcuts",
     "help.section6_item1": "• Ctrl + F: immediately focuses the search bar.",
-    "help.section6_item2": "• Esc: closes open menus/modals, exits fullscreen, or returns from the player to the library."
+    "help.section6_item2": "• Esc: closes open menus/modals, exits fullscreen, or returns from the player to the library.",
+
+    "splash.loading": "Loading local library...",
+    "splash.ready": "Library ready"
   }
 }
 
