@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
@@ -6,6 +7,8 @@ use tokio::process::Command;
 use crate::error::{CoreError, CoreResult};
 use crate::stream_resolver::resolve_yt_dlp_binary;
 use crate::youtube_url::{canonical_video_url, is_valid_video_id};
+
+const VIDEO_DOWNLOAD_TIMEOUT_SECS: u64 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadQuality {
@@ -80,8 +83,9 @@ pub async fn download_video_locally(
 
     let safe_url = canonical_video_url(video_id)?;
     tokio::fs::create_dir_all(destination_dir).await?;
+    let canon_dest = std::fs::canonicalize(destination_dir)?;
 
-    let output_template = destination_dir.join("%(title).80s [%(id)s].%(ext)s");
+    let output_template = canon_dest.join("%(title).80s [%(id)s].%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
     let url = safe_url.as_str();
     let format = quality.format_selector();
@@ -123,23 +127,32 @@ pub async fn download_video_locally(
     let mut last_error = String::new();
 
     for args in attempts {
-        let output = Command::new(&binary)
-            .args(&args)
-            .output()
-            .await
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    CoreError::YtDlpNotFound
-                } else {
-                    CoreError::Io(err)
-                }
-            })?;
+        let mut cmd = Command::new(&binary);
+        cmd.kill_on_drop(true).args(&args);
+
+        let output = tokio::time::timeout(
+            Duration::from_secs(VIDEO_DOWNLOAD_TIMEOUT_SECS),
+            cmd.output(),
+        )
+        .await
+        .map_err(|_| {
+            CoreError::StreamResolutionFailed(
+                "tempo esgotado ao baixar o vídeo via yt-dlp".to_string(),
+            )
+        })?
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CoreError::YtDlpNotFound
+            } else {
+                CoreError::Io(err)
+            }
+        })?;
 
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let resolved_path = parse_printed_filepath(&stdout)
-                .filter(|path| path.is_file())
-                .or(find_downloaded_file_for_id(destination_dir, video_id).await);
+                .and_then(|path| ensure_contained_file(&path, &canon_dest))
+                .or(find_downloaded_file_for_id(&canon_dest, video_id).await);
 
             if let Some(path) = resolved_path {
                 let size_bytes = tokio::fs::metadata(&path)
@@ -172,6 +185,15 @@ pub async fn download_video_locally(
             format!("falha ao baixar vídeo: {last_error}")
         },
     ))
+}
+
+fn ensure_contained_file(candidate: &Path, canon_dest: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(candidate).ok()?;
+    if canonical.is_file() && canonical.starts_with(canon_dest) {
+        Some(canonical)
+    } else {
+        None
+    }
 }
 
 fn parse_printed_filepath(stdout: &str) -> Option<PathBuf> {

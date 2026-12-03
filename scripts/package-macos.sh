@@ -17,7 +17,7 @@ APP_BUNDLE="$STAGE_DIR/VidKatalog.app"
 OUT_DMG="$DIST_DIR/VidKatalog-${VERSION}-macos-${ARCH}.dmg"
 
 echo "==> Building VidKatalog v${VERSION} for macOS (${ARCH})..."
-cargo build --release -p yt-gui
+cargo build --release --locked -p yt-gui
 
 rm -rf "$STAGE_DIR"
 mkdir -p \

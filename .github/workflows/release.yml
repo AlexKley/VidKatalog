@@ -55,14 +55,18 @@ jobs:
             gstreamer1.0-libav \
             ffmpeg \
             curl
-          mkdir -p ~/.local/bin /tmp/yt-dlp-verify
+          mkdir -p ~/.local/bin
+          YTDLP_WORK="$(mktemp -d)"
+          trap 'rm -rf "$YTDLP_WORK"' EXIT
           YTDLP_TAG="$(curl -fsSL https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
-          test -n "$YTDLP_TAG"
-          curl -fSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_TAG}/yt-dlp" -o /tmp/yt-dlp-verify/yt-dlp
-          curl -fSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_TAG}/SHA2-256SUMS" -o /tmp/yt-dlp-verify/SHA2-256SUMS
-          (cd /tmp/yt-dlp-verify && grep ' yt-dlp$' SHA2-256SUMS | sha256sum -c -)
-          install -m 0755 /tmp/yt-dlp-verify/yt-dlp ~/.local/bin/yt-dlp
-          rm -rf /tmp/yt-dlp-verify
+          if ! [[ "$YTDLP_TAG" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
+            echo "ERROR: Unexpected yt-dlp release tag: $YTDLP_TAG" >&2
+            exit 1
+          fi
+          curl -fSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_TAG}/yt-dlp" -o "$YTDLP_WORK/yt-dlp"
+          curl -fSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_TAG}/SHA2-256SUMS" -o "$YTDLP_WORK/SHA2-256SUMS"
+          (cd "$YTDLP_WORK" && grep ' yt-dlp$' SHA2-256SUMS | sha256sum -c -)
+          install -m 0755 "$YTDLP_WORK/yt-dlp" ~/.local/bin/yt-dlp
       - name: Build and package Linux AppImage
         run: |
           chmod +x scripts/package-linux-appimage.sh
@@ -117,9 +121,11 @@ jobs:
           Invoke-WebRequest -Uri $develUrl -OutFile gst-devel.msi
           Invoke-WebRequest -Uri "$develUrl.sha256sum" -OutFile gst-devel.msi.sha256sum
           $expectedRuntime = (Get-Content gst-runtime.msi.sha256sum -Raw).Trim().Split()[0].ToLower()
+          if ($expectedRuntime -notmatch '^[0-9a-f]{64}$') { throw "Invalid runtime SHA-256 format!" }
           $actualRuntime = (Get-FileHash gst-runtime.msi -Algorithm SHA256).Hash.ToLower()
           if ($actualRuntime -ne $expectedRuntime) { throw "GStreamer runtime MSI SHA-256 mismatch!" }
           $expectedDevel = (Get-Content gst-devel.msi.sha256sum -Raw).Trim().Split()[0].ToLower()
+          if ($expectedDevel -notmatch '^[0-9a-f]{64}$') { throw "Invalid devel SHA-256 format!" }
           $actualDevel = (Get-FileHash gst-devel.msi -Algorithm SHA256).Hash.ToLower()
           if ($actualDevel -ne $expectedDevel) { throw "GStreamer devel MSI SHA-256 mismatch!" }
           Start-Process msiexec.exe -Wait -ArgumentList "/i gst-runtime.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer\"

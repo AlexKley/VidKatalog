@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
 use crate::error::{CoreError, CoreResult};
@@ -11,6 +11,7 @@ const CACHE_SUBDIR_APP: &str = "vidkatalog";
 const CACHE_SUBDIR_THUMBS: &str = "thumbnails";
 const SUPPORTED_EXTENSIONS: [&str; 3] = ["jpg", "webp", "png"];
 const MAX_THUMBNAIL_BYTES: usize = 5 * 1024 * 1024;
+static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct ThumbnailCache {
@@ -106,6 +107,13 @@ impl ThumbnailCache {
         let validated_url = self.validate_fetch_url(thumbnail_url)?;
 
         tokio::fs::create_dir_all(&self.cache_dir).await?;
+        #[cfg(unix)]
+        if let Some(app_dir) = self.cache_dir.parent() {
+            if app_dir.file_name().and_then(|n| n.to_str()) == Some(CACHE_SUBDIR_APP) {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(app_dir, std::fs::Permissions::from_mode(0o700));
+            }
+        }
 
         let mut response = self.http.get(validated_url).send().await?;
         let status = response.status();
@@ -126,13 +134,6 @@ impl ThumbnailCache {
             });
         }
 
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-
-        let ext = resolve_extension(content_type.as_deref(), thumbnail_url);
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             if bytes.len().saturating_add(chunk.len()) > MAX_THUMBNAIL_BYTES {
@@ -144,11 +145,23 @@ impl ThumbnailCache {
             bytes.extend_from_slice(&chunk);
         }
 
+        let ext = detect_image_extension(&bytes).ok_or_else(|| CoreError::ApiError {
+            status: 415,
+            message: "thumbnail payload is not a supported image format".to_string(),
+        })?;
+
         let final_path = self.cache_dir.join(format!("{validated}.{ext}"));
-        let temp_path = self.cache_dir.join(format!("{validated}.{ext}.tmp"));
+        let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp_path = self.cache_dir.join(format!(
+            "{validated}.{ext}.{}.{seq}.tmp",
+            std::process::id()
+        ));
 
         tokio::fs::write(&temp_path, &bytes).await?;
-        tokio::fs::rename(&temp_path, &final_path).await?;
+        if let Err(err) = tokio::fs::rename(&temp_path, &final_path).await {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return Err(err.into());
+        }
 
         Ok(final_path)
     }
@@ -208,31 +221,17 @@ fn validate_video_id(video_id: &str) -> CoreResult<&str> {
     Ok(trimmed)
 }
 
-fn resolve_extension(content_type: Option<&str>, thumbnail_url: &str) -> &'static str {
-    if let Some(mime) = content_type {
-        let lower = mime.to_ascii_lowercase();
-        if lower.contains("webp") {
-            return "webp";
-        }
-        if lower.contains("png") {
-            return "png";
-        }
-        if lower.contains("jpeg") || lower.contains("jpg") {
-            return "jpg";
-        }
+fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
     }
-
-    if let Ok(parsed) = Url::parse(thumbnail_url) {
-        let path = parsed.path().to_ascii_lowercase();
-        if path.ends_with(".webp") {
-            return "webp";
-        }
-        if path.ends_with(".png") {
-            return "png";
-        }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("png");
     }
-
-    "jpg"
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
 }
 
 #[cfg(test)]
@@ -316,7 +315,7 @@ mod tests {
     async fn detects_webp_content_type_and_clears_cache() {
         let dir = unique_temp_dir("webp_clear");
         let cache = ThumbnailCache::new_allow_loopback_for_tests(&dir);
-        let payload = b"RIFFfake-webp";
+        let payload = b"RIFF\x12\x00\x00\x00WEBPfake-webp";
         let (url, _) = spawn_image_server(payload, "image/webp").await;
 
         let path = cache.get_or_download("abc12345678", &url).await.unwrap();
@@ -339,5 +338,43 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, CoreError::InvalidVideoId(_)));
+    }
+
+    #[tokio::test]
+    async fn rejects_non_image_magic_bytes_and_handles_concurrent_downloads() {
+        let dir = unique_temp_dir("magic_concurrent");
+        let cache = ThumbnailCache::new_allow_loopback_for_tests(&dir);
+
+        let (html_url, _) = spawn_image_server(b"<html>not an image</html>", "image/jpeg").await;
+        let err = cache
+            .get_or_download("dQw4w9WgXcQ", &html_url)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::ApiError { status: 415, .. }));
+        assert_eq!(cache.get_cached_path("dQw4w9WgXcQ").await.unwrap(), None);
+
+        let (empty_url, _) = spawn_image_server(b"", "image/png").await;
+        let empty_err = cache
+            .get_or_download("dQw4w9WgXcQ", &empty_url)
+            .await
+            .unwrap_err();
+        assert!(matches!(empty_err, CoreError::ApiError { status: 415, .. }));
+
+        let jpeg_payload = b"\xff\xd8\xff\xe0valid-concurrent-jpeg";
+        let (jpeg_url, _) = spawn_image_server(jpeg_payload, "image/jpeg").await;
+        let mut join_set = tokio::task::JoinSet::new();
+        for _ in 0..6 {
+            let cache_clone = cache.clone();
+            let url_clone = jpeg_url.clone();
+            join_set
+                .spawn(async move { cache_clone.get_or_download("abc12345678", &url_clone).await });
+        }
+
+        while let Some(res) = join_set.join_next().await {
+            let path = res.unwrap().unwrap();
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), jpeg_payload);
+        }
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

@@ -32,6 +32,6 @@ pub use video_downloader::{
 pub use youtube_client::{load_saved_youtube_api_key, save_youtube_api_key, YouTubeClient};
 pub use youtube_url::{
     canonical_video_url, extract_video_id, format_iso8601_duration, is_allowed_thumbnail_host,
-    is_allowed_youtube_url, is_valid_video_id, validate_ai_base_url, validate_ai_model_name,
-    validate_thumbnail_url,
+    is_allowed_youtube_url, is_valid_video_id, validate_ai_base_url,
+    validate_ai_model_for_provider, validate_ai_model_name, validate_thumbnail_url,
 };

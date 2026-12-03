@@ -225,6 +225,21 @@ async fn sec01_sec02_sec06_sec09_db_rejects_malicious_ids_urls_thumbnails_and_ai
         db.ai_keys().create(bad_model).await.unwrap_err(),
         DbError::InvalidInput(_)
     ));
+
+    let mut slash_gemini_model = NewAiApiKey::new("Slash Gemini", AiProvider::Gemini, "AIzaTest");
+    slash_gemini_model.model = Some("models/other".to_string());
+    assert!(matches!(
+        db.ai_keys().create(slash_gemini_model).await.unwrap_err(),
+        DbError::InvalidInput(_)
+    ));
+
+    let mut query_base_url =
+        NewAiApiKey::new("Query Base URL", AiProvider::OpenAiCompatible, "sk-test");
+    query_base_url.base_url = Some("https://api.openai.com/v1?x=1".to_string());
+    assert!(matches!(
+        db.ai_keys().create(query_base_url).await.unwrap_err(),
+        DbError::InvalidInput(_)
+    ));
 }
 
 #[cfg(unix)]

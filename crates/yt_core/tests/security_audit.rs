@@ -9,8 +9,9 @@ use yt_core::{
     canonical_video_url, download_video_locally, extract_video_id, extract_youtube_subtitles,
     format_iso8601_duration, is_valid_video_id, normalize_tag, parse_tags_input,
     parse_transcript_cues, parse_vtt_to_transcript, resolve_stream_url, validate_ai_base_url,
-    validate_ai_model_name, validate_stream_url, validate_thumbnail_url, AiApiKey, AiClient,
-    AiProvider, CoreError, DownloadQuality, ThumbnailCache, Video, YouTubeClient,
+    validate_ai_model_for_provider, validate_ai_model_name, validate_stream_url,
+    validate_thumbnail_url, AiApiKey, AiClient, AiProvider, CoreError, DownloadQuality,
+    ThumbnailCache, Video, YouTubeClient,
 };
 
 fn unique_temp_dir(label: &str) -> PathBuf {
@@ -349,4 +350,119 @@ async fn downloader_and_subtitles_reject_traversal_video_ids() {
             .await
             .unwrap_err();
     assert!(matches!(sub_err, CoreError::InvalidVideoId(_)));
+}
+
+#[tokio::test]
+async fn aud01_ai_and_youtube_clients_block_redirects_and_do_not_leak_api_key_headers() {
+    let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_addr = target_listener.local_addr().unwrap();
+    let target_hits = Arc::new(AtomicUsize::new(0));
+    let target_hits_clone = Arc::clone(&target_hits);
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = target_listener.accept().await {
+            target_hits_clone.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await;
+        }
+    });
+
+    let redirect_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect_addr = redirect_listener.local_addr().unwrap();
+    let location = format!("http://{target_addr}/stolen");
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = redirect_listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let yt_client = YouTubeClient::with_base_urls(
+        Some("AIzaSy_SHOULD_NEVER_REDIRECT".to_string()),
+        format!("http://{redirect_addr}"),
+        format!("http://{redirect_addr}/oembed"),
+    );
+    assert!(yt_client.search_videos("rust", 5).await.is_err());
+
+    let ai_key = AiApiKey {
+        id: 1,
+        name: "Redirect Gemini".to_string(),
+        provider: AiProvider::Gemini,
+        api_key: "AIzaSy_SHOULD_NEVER_REDIRECT".to_string(),
+        model: "gemini-2.5-flash".to_string(),
+        transcription_model: None,
+        base_url: Some(format!("http://{redirect_addr}")),
+        is_default: true,
+        created_at: String::new(),
+    };
+    let video = Video {
+        id: "dQw4w9WgXcQ".to_string(),
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+        title: "Redirect Test".to_string(),
+        channel_title: "Channel".to_string(),
+        thumbnail_url: None,
+        local_thumb_path: None,
+        duration: None,
+        is_favorite: false,
+        folder_id: None,
+        notes: None,
+        tags: Vec::new(),
+        created_at: String::new(),
+    };
+    assert!(AiClient::new()
+        .ask_about_video(&ai_key, &video, None, None, &[], "Oi")
+        .await
+        .is_err());
+
+    assert_eq!(
+        target_hits.load(Ordering::SeqCst),
+        0,
+        "AUD-01 regression: redirect target must receive ZERO requests"
+    );
+}
+
+#[test]
+fn aud03_aud04_validators_block_query_fragment_gemini_slash_cleartext_streams_and_generic_guc() {
+    assert!(validate_ai_base_url("https://api.openai.com/v1?x=1").is_err());
+    assert!(validate_ai_base_url("https://api.openai.com/v1#frag").is_err());
+
+    assert!(validate_ai_model_for_provider(
+        "meta-llama/llama-3.3-70b:free",
+        AiProvider::OpenAiCompatible
+    )
+    .is_ok());
+    assert!(validate_ai_model_for_provider("gemini-2.5-flash", AiProvider::Gemini).is_ok());
+    assert!(validate_ai_model_for_provider("models/evil", AiProvider::Gemini).is_err());
+    assert!(validate_ai_model_name("/leading-slash").is_err());
+    assert!(validate_ai_model_name("trailing-slash/").is_err());
+
+    for blocked_stream in [
+        "http://rr1---sn.googlevideo.com/videoplayback",
+        "https://127.0.0.1/video.mp4",
+        "https://localhost/video.mp4",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/internal.mp4",
+        "https://192.168.1.10/internal.mp4",
+        "https://[::1]/video.mp4",
+        "https://[fe80::1]/video.mp4",
+        "https://[fc00::1]/video.mp4",
+    ] {
+        assert!(
+            validate_stream_url(blocked_stream).is_err(),
+            "AUD-03 regression: validate_stream_url must reject `{blocked_stream}`"
+        );
+    }
+
+    assert!(validate_thumbnail_url("https://yt3.googleusercontent.com/avatar").is_ok());
+    assert!(
+        validate_thumbnail_url("https://doc-0k-2s-docs.googleusercontent.com/evil.jpg").is_err()
+    );
 }

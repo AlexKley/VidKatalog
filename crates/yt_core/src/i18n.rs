@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -171,6 +172,13 @@ pub fn user_locales_dir() -> PathBuf {
 pub fn ensure_user_locales_dir_with_template() -> CoreResult<PathBuf> {
     let dir = user_locales_dir();
     std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    if let Some(app_dir) = dir.parent() {
+        if app_dir.file_name().and_then(|n| n.to_str()) == Some(APP_DATA_DIR) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(app_dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     let template_path = dir.join("template.json");
     let template = include_str!("../../../locales/template.json");
     let _ = std::fs::write(&template_path, template);
@@ -205,24 +213,34 @@ fn load_packs_from_dir(dir: &Path, packs: &mut BTreeMap<String, (LocalePack, boo
     };
 
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
             continue;
         }
+        let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         if !name.ends_with(".json") || name.eq_ignore_ascii_case("template.json") {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&path) else {
+
+        let Ok(file) = std::fs::File::open(&path) else {
             continue;
         };
-        if meta.len() > MAX_LOCALE_FILE_BYTES {
+        let mut buf = Vec::new();
+        if file
+            .take(MAX_LOCALE_FILE_BYTES + 1)
+            .read_to_end(&mut buf)
+            .is_err()
+            || buf.len() as u64 > MAX_LOCALE_FILE_BYTES
+        {
             continue;
         }
 
-        if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(raw) = String::from_utf8(buf) {
             if let Ok(pack) = serde_json::from_str::<LocalePack>(&raw) {
                 let code = pack.code.trim();
                 if !code.is_empty() && !code.eq_ignore_ascii_case("xx-XX") {
@@ -255,6 +273,11 @@ fn save_locale_code(code: &str) -> CoreResult<()> {
     let path = saved_locale_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        if parent.file_name().and_then(|n| n.to_str()) == Some(APP_DATA_DIR) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
     }
     std::fs::write(path, code.trim())?;
     Ok(())

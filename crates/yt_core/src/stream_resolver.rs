@@ -1,9 +1,13 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
 use crate::youtube_url::{canonical_video_url, extract_video_id};
+
+const STREAM_RESOLVE_TIMEOUT_SECS: u64 = 45;
 
 const FORMAT_SELECTOR: &str =
     "best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/18/best";
@@ -58,17 +62,26 @@ pub async fn resolve_stream_url(video_url: &str) -> CoreResult<String> {
     let mut last_error = String::new();
 
     for args in attempts {
-        let output = Command::new(&binary)
-            .args(args)
-            .output()
-            .await
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    CoreError::YtDlpNotFound
-                } else {
-                    CoreError::Io(err)
-                }
-            })?;
+        let mut cmd = Command::new(&binary);
+        cmd.kill_on_drop(true).args(args);
+
+        let output = tokio::time::timeout(
+            Duration::from_secs(STREAM_RESOLVE_TIMEOUT_SECS),
+            cmd.output(),
+        )
+        .await
+        .map_err(|_| {
+            CoreError::StreamResolutionFailed(
+                "tempo esgotado ao resolver stream do vídeo via yt-dlp".to_string(),
+            )
+        })?
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CoreError::YtDlpNotFound
+            } else {
+                CoreError::Io(err)
+            }
+        })?;
 
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -114,16 +127,57 @@ pub fn validate_stream_url(raw: &str) -> CoreResult<&str> {
     let trimmed = raw.trim();
     let parsed = url::Url::parse(trimmed)
         .map_err(|_| CoreError::StreamResolutionFailed("URL de stream inválida".to_string()))?;
-    if !matches!(parsed.scheme(), "https" | "http")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.host_str().is_none()
-    {
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(CoreError::StreamResolutionFailed(
-            "esquema ou host de stream não permitido".to_string(),
+            "esquema ou credenciais de stream não permitidos (apenas HTTPS)".to_string(),
         ));
     }
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let lower = domain.to_ascii_lowercase();
+            if lower == "localhost" || lower.ends_with(".localhost") {
+                return Err(CoreError::StreamResolutionFailed(
+                    "host local não permitido para stream".to_string(),
+                ));
+            }
+        }
+        Some(url::Host::Ipv4(ip)) if is_non_public_ipv4(ip) => {
+            return Err(CoreError::StreamResolutionFailed(
+                "endereço IP interno ou reservado não permitido para stream".to_string(),
+            ));
+        }
+        Some(url::Host::Ipv6(ip)) if is_non_public_ipv6(ip) => {
+            return Err(CoreError::StreamResolutionFailed(
+                "endereço IPv6 interno ou reservado não permitido para stream".to_string(),
+            ));
+        }
+        Some(_) => {}
+        None => {
+            return Err(CoreError::StreamResolutionFailed(
+                "host de stream ausente".to_string(),
+            ));
+        }
+    }
     Ok(trimmed)
+}
+
+fn is_non_public_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+}
+
+fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_non_public_ipv4(v4);
+    }
+    let first = ip.segments()[0];
+    let is_unique_local = (first & 0xfe00) == 0xfc00;
+    let is_link_local = (first & 0xffc0) == 0xfe80;
+    ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_unique_local || is_link_local
 }
 
 #[cfg(test)]
