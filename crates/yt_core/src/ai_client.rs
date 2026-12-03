@@ -562,7 +562,7 @@ fn build_video_system_prompt(
     notes: Option<&str>,
 ) -> String {
     let mut prompt = format!(
-        "Você é um assistente de estudos integrado ao aplicativo BeyondYouTube. Responda em português de forma clara, objetiva e fiel ao conteúdo do vídeo.\n\n\
+        "Você é um assistente de estudos integrado ao aplicativo VidKatalog. Responda de forma clara, objetiva e fiel ao conteúdo do vídeo.\n\n\
          Metadados do vídeo:\n\
          - Título: {}\n\
          - Canal: {}\n\
@@ -752,5 +752,55 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reply, "Usa o runtime Tokio para tasks assíncronas.");
+    }
+
+    #[tokio::test]
+    async fn ask_about_video_rejects_empty_question_and_surfaces_http_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"error":{"message":"Rate limit exceeded"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let key = AiApiKey {
+            id: 3,
+            name: "Gemini Quota".to_string(),
+            provider: AiProvider::Gemini,
+            api_key: "key-429".to_string(),
+            model: "gemini-2.5-flash".to_string(),
+            transcription_model: None,
+            base_url: Some(format!("http://{addr}")),
+            is_default: true,
+            created_at: String::new(),
+        };
+
+        let client = AiClient::new();
+        let empty_err = client
+            .ask_about_video(&key, &sample_video(), None, None, &[], "   ")
+            .await
+            .unwrap_err();
+        assert!(matches!(empty_err, CoreError::AiError { .. }));
+
+        let rate_err = client
+            .ask_about_video(&key, &sample_video(), None, None, &[], "Resuma?")
+            .await
+            .unwrap_err();
+        match rate_err {
+            CoreError::AiError { provider, message } => {
+                assert_eq!(provider, "Gemini Quota");
+                assert!(message.contains("429"));
+                assert!(message.contains("Rate limit exceeded"));
+            }
+            other => panic!("expected AiError, got {other:?}"),
+        }
     }
 }

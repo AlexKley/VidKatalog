@@ -1,5 +1,5 @@
 {
-  "_instructions": "Community Translation Template for BeyondYouTube. Copy this file to '<lang-code>.json' (e.g. 'es.json', 'fr.json', 'de.json'), update 'code', 'name', 'native_name', and 'author', translate all values in 'strings', and place the file in '~/.local/share/beyond-youtube/locales/' (Linux), '~/Library/Application Support/beyond-youtube/locales/' (macOS), or '%LOCALAPPDATA%\\beyond-youtube\\locales\\' (Windows). Missing keys automatically fall back to pt-BR.",
+  "_instructions": "Community Translation Template for VidKatalog. Copy this file to '<lang-code>.json' (e.g. 'es.json', 'fr.json', 'de.json'), update 'code', 'name', 'native_name', and 'author', translate all values in 'strings', and place the file in '~/.local/share/vidkatalog/locales/' (Linux), '~/Library/Application Support/vidkatalog/locales/' (macOS), or '%LOCALAPPDATA%\\vidkatalog\\locales\\' (Windows). Missing keys automatically fall back to pt-BR.",
   "schema_version": 1,
   "code": "xx-XX",
   "name": "Language Name (in English)",
@@ -62,7 +62,7 @@
     "search.preview": "▶ Watch",
     "search.save_to": "+ Save to",
     "search.searching_title": "Searching YouTube...",
-    "search.empty_title": "Search YouTube without leaving BeyondYouTube",
+    "search.empty_title": "Search YouTube without leaving VidKatalog",
     "search.empty_hint": "Type a topic or channel in the top bar (YouTube mode), choose a language and press Enter.",
     "search.no_results": "No videos found for this query. Try different keywords or change the language filter.",
 
@@ -113,7 +113,7 @@
     "modal.language_open_folder": "Open Locales Folder",
     "modal.language_reload": "Reload Translations",
     "modal.language_how_to": "To translate into another language, copy 'locales/template.json' into this folder named after your language code (e.g. 'es.json') and click 'Reload Translations'.",
-    "modal.help_title": "Help — BeyondYouTube",
+    "modal.help_title": "Help — VidKatalog",
     "modal.help_subtitle": "Quick guide for organizing, watching, AI transcription, downloads, translations, and shortcuts.",
 
     "help.section1_title": "1. Catalogs, Tags, and Subscribed Channels",

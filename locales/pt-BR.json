@@ -3,7 +3,7 @@
   "code": "pt-BR",
   "name": "Portuguese (Brazil)",
   "native_name": "Português (Brasil)",
-  "author": "BeyondYouTube",
+  "author": "VidKatalog",
   "strings": {
     "header.mode_local": "Local",
     "header.mode_youtube": "YouTube",
@@ -61,7 +61,7 @@
     "search.preview": "▶ Assistir",
     "search.save_to": "+ Salvar em",
     "search.searching_title": "Buscando no YouTube...",
-    "search.empty_title": "Pesquise vídeos sem sair do BeyondYouTube",
+    "search.empty_title": "Pesquise vídeos sem sair do VidKatalog",
     "search.empty_hint": "Digite o tema ou canal na barra superior (modo YouTube), escolha o idioma desejado e pressione Enter.",
     "search.no_results": "Nenhum vídeo encontrado para essa busca. Tente outros termos ou altere o filtro de idioma.",
 
@@ -112,7 +112,7 @@
     "modal.language_open_folder": "Abrir Pasta de Idiomas",
     "modal.language_reload": "Recarregar Traduções",
     "modal.language_how_to": "Para traduzir para outro idioma, copie 'locales/template.json' para esta pasta com o nome do idioma (ex.: 'es.json') e clique em 'Recarregar Traduções'.",
-    "modal.help_title": "Ajuda — BeyondYouTube",
+    "modal.help_title": "Ajuda — VidKatalog",
     "modal.help_subtitle": "Guia rápido de organização, reprodução, transcrição com IA, downloads, traduções e atalhos.",
 
     "help.section1_title": "1. Catálogos, Tags e Canais Inscritos",

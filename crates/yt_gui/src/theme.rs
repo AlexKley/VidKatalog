@@ -37,7 +37,7 @@ pub const TEXT_META: f32 = 12.0;
 
 pub fn app_theme() -> Theme {
     Theme::custom(
-        "BeyondYouTube Dark".to_string(),
+        "VidKatalog Dark".to_string(),
         Palette {
             background: BG_PRIMARY,
             text: TEXT_PRIMARY,
@@ -47,6 +47,18 @@ pub fn app_theme() -> Theme {
             danger: ACCENT_RED,
         },
     )
+}
+
+pub fn brand_logo_container_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgb8(0x23, 0x28, 0x2E).into()),
+        border: Border {
+            color: BORDER_SUBTLE,
+            width: 1.0,
+            radius: Radius::from(RADIUS_MD),
+        },
+        ..Default::default()
+    }
 }
 
 pub fn app_root_style(_theme: &Theme) -> container::Style {

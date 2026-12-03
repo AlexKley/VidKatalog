@@ -7,7 +7,7 @@ use url::Url;
 use crate::error::{CoreError, CoreResult};
 use crate::youtube_url::is_valid_video_id;
 
-const CACHE_SUBDIR_APP: &str = "beyond-youtube";
+const CACHE_SUBDIR_APP: &str = "vidkatalog";
 const CACHE_SUBDIR_THUMBS: &str = "thumbnails";
 const SUPPORTED_EXTENSIONS: [&str; 3] = ["jpg", "webp", "png"];
 
@@ -183,7 +183,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "beyond_youtube_test_{label}_{}_{nanos}",
+            "vidkatalog_test_{label}_{}_{nanos}",
             std::process::id()
         ))
     }

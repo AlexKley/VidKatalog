@@ -108,7 +108,7 @@ impl Database {
             .as_secs();
 
         Ok(LibraryExport {
-            app: "BeyondYouTube".to_string(),
+            app: "VidKatalog".to_string(),
             schema_version: 1,
             exported_at_unix,
             catalogs,
@@ -172,7 +172,7 @@ mod tests {
             .unwrap();
 
         let export = db.export_library().await.unwrap();
-        assert_eq!(export.app, "BeyondYouTube");
+        assert_eq!(export.app, "VidKatalog");
         assert_eq!(export.catalogs.len(), 1);
         assert_eq!(export.subscribed_channels.len(), 1);
         assert_eq!(export.videos.len(), 1);
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(export.chat_messages.len(), 1);
 
         let json = export.to_pretty_json().unwrap();
-        assert!(json.contains("\"BeyondYouTube\""));
+        assert!(json.contains("\"VidKatalog\""));
         assert!(json.contains("\"Nota importante\""));
         assert!(json.contains("\"Resuma o vídeo\""));
     }
