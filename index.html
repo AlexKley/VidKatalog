@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VidKatalog — Sua Biblioteca Local de Vídeos em Rust</title>
+  <meta
+    name="description"
+    content="VidKatalog é um organizador desktop 100% local, rápido e livre de distrações para sua biblioteca de vídeos — construído em Rust, Iced, SQLite e GStreamer."
+  />
+  <meta property="og:title" content="VidKatalog — Sua Biblioteca Local de Vídeos" />
+  <meta
+    property="og:description"
+    content="Organize catálogos, assista com player nativo, legende, transcreva com IA e baixe vídeos — 100% local em SQLite."
+  />
+  <meta property="og:image" content="assets/vidkatalog-logo-pt.png" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="assets/vidkatalog.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ====================================================================
+       Navigation Bar
+       ==================================================================== -->
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <a class="brand-link" href="#top" aria-label="VidKatalog">
+        <img
+          id="nav-logo"
+          class="brand-logo-img"
+          src="assets/vidkatalog-logo-pt.png"
+          alt="VidKatalog — Sua Biblioteca de Vídeos"
+        />
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="#preview" data-i18n="nav.preview">Interface</a>
+        <a href="#highlights" data-i18n="nav.highlights">Destaques</a>
+        <a href="#downloads" data-i18n="nav.downloads">Downloads</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Idioma">
+          <button type="button" class="lang-btn active" data-lang="pt">PT</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+        </div>
+        <a
+          class="nav-repo-btn"
+          href="https://github.com/AlexKley/VidKatalog"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ==================================================================
+         Hero Section
+         ================================================================== -->
+    <section class="hero">
+      <div class="container">
+        <a
+          id="release-pill"
+          class="release-pill"
+          href="https://github.com/AlexKley/VidKatalog/releases/latest"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="release-dot" aria-hidden="true"></span>
+          <span id="release-version-label" data-i18n="hero.badge_loading">
+            Carregando última versão...
+          </span>
+        </a>
+
+        <h1 class="hero-title">
+          <span class="brand-gradient-text">VidKatalog</span> —
+          <span data-i18n="hero.headline">sua biblioteca de vídeos sem ruído algorítmico</span>
+        </h1>
+
+        <p class="hero-subtitle" data-i18n="hero.subtitle">
+          Organize seus vídeos do YouTube em catálogos locais, assista no player nativo com legendas,
+          faça anotações com timestamps, transcreva e converse com IA — tudo 100% local em SQLite,
+          escrito em Rust.
+        </p>
+
+        <div class="hero-actions">
+          <a
+            id="btn-download-linux"
+            class="btn btn-primary"
+            href="https://github.com/AlexKley/VidKatalog/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+            <span data-i18n="hero.dl_linux">Download Linux (.AppImage)</span>
+            <span id="linux-meta" class="btn-meta">x86_64</span>
+          </a>
+
+          <a
+            id="btn-download-windows"
+            class="btn btn-secondary"
+            href="https://github.com/AlexKley/VidKatalog/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+            <span data-i18n="hero.dl_windows">Download Windows (.exe)</span>
+            <span id="windows-meta" class="btn-meta">x86_64</span>
+          </a>
+        </div>
+
+        <div class="hero-secondary-links">
+          <a
+            href="https://github.com/AlexKley/VidKatalog"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="hero.repo_link"
+          >
+            Ver código-fonte no GitHub →
+          </a>
+          <span class="sep">•</span>
+          <a href="#downloads" data-i18n="hero.macos_link">
+            macOS (.dmg) e ZIP Portátil
+          </a>
+          <span class="sep">•</span>
+          <a
+            id="hero-checksum-link"
+            href="https://github.com/AlexKley/VidKatalog/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            SHA256SUMS.txt
+          </a>
+        </div>
+
+        <p id="release-status-note" class="release-status-note" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         Preview Visual (Auto-uses assets/screenshot.png if present,
+         otherwise renders interactive VidKatalog Dark Mode window mockup)
+         ================================================================== -->
+    <section id="preview" class="preview-section">
+      <div class="container">
+        <div class="preview-header">
+          <span class="preview-caption" data-i18n="preview.caption">
+            Dark Mode nativo • Interface reativa construída com Iced 0.14 + GStreamer
+          </span>
+          <div id="preview-tabs" class="preview-tabs" role="tablist" aria-label="Visualizações do aplicativo">
+            <button type="button" class="preview-tab active" data-view="library" data-i18n="preview.tab_library">
+              Biblioteca &amp; Catálogos
+            </button>
+            <button type="button" class="preview-tab" data-view="player" data-i18n="preview.tab_player">
+              Player, Legendas &amp; Chat IA
+            </button>
+          </div>
+        </div>
+
+        <div class="window-frame">
+          <div class="window-titlebar">
+            <div class="window-dots" aria-hidden="true">
+              <span class="dot-red"></span>
+              <span class="dot-amber"></span>
+              <span class="dot-green"></span>
+            </div>
+            <span class="window-title" id="mock-window-title">VidKatalog — Todos os Vídeos</span>
+            <span class="window-badge">Rust • SQLite WAL</span>
+          </div>
+
+          <!-- Real Pop!_OS screenshot automatically takes over when assets/screenshot.png exists -->
+          <div id="real-screenshot-wrap" class="real-screenshot-wrap">
+            <img
+              id="real-screenshot-img"
+              src="assets/screenshot.png"
+              alt="Captura de tela real do aplicativo VidKatalog no Linux Pop!_OS"
+            />
+          </div>
+
+          <!-- Fallback / Interactive Mockup matching docs/06_Design_System.md -->
+          <div id="app-mockup" class="app-mockup">
+            <div class="mock-header">
+              <div class="mock-brand">
+                <img src="assets/vidkatalog.png" alt="" />
+                <span>VidKatalog</span>
+              </div>
+              <div class="mock-toggle">
+                <span class="active">Local</span>
+                <span>YouTube</span>
+              </div>
+              <div class="mock-search" data-i18n="mock.search_placeholder">
+                Buscar na biblioteca (título, canal, #tag, notas)... (Ctrl+F)
+              </div>
+              <span class="mock-btn-red" data-i18n="mock.add_url">+ Adicionar URL</span>
+              <span class="mock-btn-ghost">⚙</span>
+              <span class="mock-btn-ghost">?</span>
+            </div>
+
+            <!-- View 1: Library & Catalogs -->
+            <div id="mock-view-library" class="mock-body">
+              <aside class="mock-sidebar">
+                <div>
+                  <div class="mock-nav-title" data-i18n="mock.library">BIBLIOTECA</div>
+                  <div class="mock-nav-item active">
+                    <span data-i18n="mock.all_videos">Todos os Vídeos</span>
+                    <span class="mock-nav-count">48</span>
+                  </div>
+                  <div class="mock-nav-item">
+                    <span data-i18n="mock.favorites">★ Favoritos</span>
+                    <span class="mock-nav-count">14</span>
+                  </div>
+                  <div class="mock-nav-item">
+                    <span data-i18n="mock.unfiled">Sem Catálogo</span>
+                    <span class="mock-nav-count">3</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="mock-nav-title" data-i18n="mock.catalog">CATÁLOGO</div>
+                  <div class="mock-nav-item">
+                    <span>📁 Rust &amp; Sistemas</span>
+                    <span class="mock-nav-count">19</span>
+                  </div>
+                  <div class="mock-nav-item indent">
+                    <span>↳ Iced &amp; GUI</span>
+                    <span class="mock-nav-count">7</span>
+                  </div>
+                  <div class="mock-nav-item indent">
+                    <span>↳ SQLite &amp; Async</span>
+                    <span class="mock-nav-count">6</span>
+                  </div>
+                  <div class="mock-nav-item">
+                    <span>📁 Arquitetura</span>
+                    <span class="mock-nav-count">15</span>
+                  </div>
+                  <div class="mock-nav-item">
+                    <span>📁 IA Local</span>
+                    <span class="mock-nav-count">11</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="mock-nav-title" data-i18n="mock.channels">CANAIS INSCRITOS</div>
+                  <div class="mock-nav-item">
+                    <span>● Jon Gjengset</span>
+                    <span class="mock-nav-count">9</span>
+                  </div>
+                  <div class="mock-nav-item">
+                    <span>● Fireship</span>
+                    <span class="mock-nav-count">6</span>
+                  </div>
+                </div>
+              </aside>
+
+              <div class="mock-workspace">
+                <div class="mock-ws-top">
+                  <span class="mock-ws-title" data-i18n="mock.ws_title">Todos os Vídeos</span>
+                  <div class="mock-tags">
+                    <span class="mock-tag active">#rust</span>
+                    <span class="mock-tag">#sqlite</span>
+                    <span class="mock-tag">#iced</span>
+                    <span class="mock-tag">#arquitetura</span>
+                  </div>
+                </div>
+
+                <div class="mock-grid">
+                  <article class="mock-card">
+                    <div class="mock-thumb t1">
+                      <span>▶</span>
+                      <span class="mock-duration">42:15</span>
+                    </div>
+                    <div class="mock-card-body">
+                      <div class="mock-card-title">Clean Architecture na Prática com Cargo Workspaces</div>
+                      <div class="mock-card-meta">Rust &amp; Sistemas • #rust #arquitetura</div>
+                      <div class="mock-card-footer">
+                        <span>📁 Rust &amp; Sistemas</span>
+                        <span class="mock-star">★</span>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="mock-card">
+                    <div class="mock-thumb t2">
+                      <span>▶</span>
+                      <span class="mock-duration">18:40</span>
+                    </div>
+                    <div class="mock-card-body">
+                      <div class="mock-card-title">Iced 0.14 &amp; The Elm Architecture para Apps Desktop</div>
+                      <div class="mock-card-meta">Iced &amp; GUI • #iced #rust</div>
+                      <div class="mock-card-footer">
+                        <span>📁 Iced &amp; GUI</span>
+                        <span class="mock-star">★</span>
+                      </div>
+                    </div>
+                  </article>
+
+                  <article class="mock-card">
+                    <div class="mock-thumb t3">
+                      <span>▶</span>
+                      <span class="mock-duration">27:05</span>
+                    </div>
+                    <div class="mock-card-body">
+                      <div class="mock-card-title">SQLite WAL, Migrations e Consultas Tipadas com sqlx</div>
+                      <div class="mock-card-meta">SQLite &amp; Async • #sqlite</div>
+                      <div class="mock-card-footer">
+                        <span>📁 SQLite &amp; Async</span>
+                        <span class="mock-star">★</span>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </div>
+
+            <!-- View 2: Native Player + Captions + AI Chat -->
+            <div id="mock-view-player" class="mock-player-layout">
+              <div class="mock-video-stage">
+                <div class="mock-video-canvas">
+                  <div class="mock-play-circle">▶</div>
+                  <div class="mock-subtitle-overlay" data-i18n="mock.subtitle_demo">
+                    [14:22] Separando domínio, banco SQLite e interface Iced em crates independentes.
+                  </div>
+                </div>
+                <div class="mock-controls">
+                  <span>⏸ 14:22 / 42:15</span>
+                  <div class="mock-seekbar"><div class="mock-seekbar-fill"></div></div>
+                  <span>CC</span>
+                  <span>↓ 1080p</span>
+                  <span>⛶</span>
+                </div>
+              </div>
+
+              <div class="mock-side-panel">
+                <div class="mock-nav-title" data-i18n="mock.notes_title">ANOTAÇÕES &amp; TRANSCRIÇÃO</div>
+                <div class="mock-note-box">
+                  <strong>[04:10]</strong> yt-core não depende de SQLite nem Iced.<br />
+                  <strong>[14:22]</strong> WAL + Foreign Keys habilitados na conexão.<br />
+                  <strong>[28:05]</strong> Legendas sincronizadas via busca binária.
+                </div>
+                <div class="mock-nav-title" data-i18n="mock.chat_title">CHAT IA (GEMINI / OLLAMA)</div>
+                <div class="mock-chat-bubble user" data-i18n="mock.chat_q">
+                  Resuma os 3 pontos principais desse vídeo.
+                </div>
+                <div class="mock-chat-bubble ai" data-i18n="mock.chat_a">
+                  1) Isolamento em 3 crates; 2) Persistência local segura em SQLite WAL; 3) UI reativa sem bloqueio usando tarefas assíncronas.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         Destaques Técnicos (3-Column Grid)
+         ================================================================== -->
+    <section id="highlights" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker" data-i18n="highlights.kicker">Destaques Técnicos</span>
+          <h2 class="section-title" data-i18n="highlights.title">
+            Projetado para velocidade, privacidade e curadoria real
+          </h2>
+          <p class="section-desc" data-i18n="highlights.desc">
+            Sem navegador pesado, sem conta obrigatória e sem recomendações infinitas roubando seu foco.
+          </p>
+        </div>
+
+        <div class="highlights-grid">
+          <article class="feature-card">
+            <div class="feature-icon sqlite" aria-hidden="true">🗄️</div>
+            <h3 data-i18n="feat1.title">100% Local &amp; Privado (SQLite)</h3>
+            <p data-i18n="feat1.desc">
+              Toda a sua biblioteca, anotações, transcrições e histórico de chat ficam exclusivamente na sua máquina em SQLite (modo WAL).
+            </p>
+            <ul class="feature-list">
+              <li data-i18n="feat1.b1">Permissões restritas (0600/0700) no banco e chaves</li>
+              <li data-i18n="feat1.b2">Exportação completa em JSON (sem vazar segredos)</li>
+              <li data-i18n="feat1.b3">Zero telemetria e cache local de miniaturas</li>
+            </ul>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon rust" aria-hidden="true">⚡</div>
+            <h3 data-i18n="feat2.title">Performance Nativa (Rust + Iced)</h3>
+            <p data-i18n="feat2.desc">
+              Compilado para código nativo com arquitetura Elm (MVU), inicialização rápida, baixo uso de memória e player embarcado via GStreamer.
+            </p>
+            <ul class="feature-list">
+              <li data-i18n="feat2.b1">Player nativo integrado com tela cheia e legendas CC</li>
+              <li data-i18n="feat2.b2">Busca híbrida: local instantânea + 21 resultados no YouTube</li>
+              <li data-i18n="feat2.b3">Arquitetura limpa em 3 crates e 108 testes automatizados</li>
+            </ul>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon folders" aria-hidden="true">🗂️</div>
+            <h3 data-i18n="feat3.title">Organização em Pastas e Favoritos</h3>
+            <p data-i18n="feat3.desc">
+              Estruture seus estudos e referências com catálogos aninhados, canais inscritos, marcação de favoritos e filtros instantâneos por #tag.
+            </p>
+            <ul class="feature-list">
+              <li data-i18n="feat3.b1">Catálogos e subcatálogos hierárquicos com breadcrumb</li>
+              <li data-i18n="feat3.b2">Favoritos (★), tags normalizadas e visão Grade ou Lista</li>
+              <li data-i18n="feat3.b3">Anotações com carimbo [MM:SS] salvas por vídeo</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="capabilities-grid">
+          <div class="cap-item">
+            <div class="cap-badge" aria-hidden="true">✨</div>
+            <div>
+              <h4 data-i18n="cap1.title">Transcrição &amp; Chat Contextual com IA</h4>
+              <p data-i18n="cap1.desc">
+                Extrai legendas do YouTube ou transcreve áudio via Google Gemini (incluindo arquivos longos pela Files API) e provedores OpenAI-compatíveis (OpenAI, Groq, OpenRouter e Ollama local).
+              </p>
+            </div>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-badge" aria-hidden="true">🌐</div>
+            <div>
+              <h4 data-i18n="cap2.title">Download Local &amp; Traduções Comunitárias</h4>
+              <p data-i18n="cap2.desc">
+                Baixe vídeos em 360p, 720p ou 1080p+ para estudo offline, pré-visualize resultados da busca antes de salvar e carregue arquivos JSON de tradução da comunidade (PT-BR e EN inclusos).
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         Downloads Multiplataforma (Conectado à GitHub Releases API)
+         ================================================================== -->
+    <section id="downloads" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker" data-i18n="downloads.kicker">Multiplataforma</span>
+          <h2 class="section-title" data-i18n="downloads.title">Baixe a versão mais recente</h2>
+          <p class="section-desc" data-i18n="downloads.desc">
+            Links atualizados automaticamente via GitHub Releases para Linux, Windows e macOS.
+          </p>
+        </div>
+
+        <div class="downloads-grid">
+          <article class="download-card">
+            <div>
+              <h3>Linux</h3>
+              <p data-i18n="downloads.linux_desc">
+                Pacote portátil AppImage (x86_64) com traduções e suporte nativo a GStreamer e yt-dlp.
+              </p>
+            </div>
+            <div class="download-links-stack">
+              <a
+                id="card-linux-appimage"
+                class="btn btn-primary"
+                href="https://github.com/AlexKley/VidKatalog/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="downloads.linux_btn">Baixar .AppImage (x86_64)</span>
+              </a>
+            </div>
+          </article>
+
+          <article class="download-card">
+            <div>
+              <h3>Windows</h3>
+              <p data-i18n="downloads.win_desc">
+                Executável direto (.exe) ou pacote portátil (.zip) contendo as DLLs do GStreamer e arquivos de idioma.
+              </p>
+            </div>
+            <div class="download-links-stack">
+              <a
+                id="card-windows-exe"
+                class="btn btn-secondary"
+                href="https://github.com/AlexKley/VidKatalog/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="downloads.win_exe_btn">Baixar .exe (x86_64)</span>
+              </a>
+              <a
+                id="card-windows-zip"
+                class="btn btn-secondary"
+                href="https://github.com/AlexKley/VidKatalog/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="downloads.win_zip_btn">Baixar ZIP Portátil (com GStreamer)</span>
+              </a>
+            </div>
+          </article>
+
+          <article class="download-card">
+            <div>
+              <h3>macOS</h3>
+              <p data-i18n="downloads.mac_desc">
+                Imagem de disco (.dmg) nativa para Apple Silicon (ARM64) e Macs Intel (x86_64).
+              </p>
+            </div>
+            <div class="download-links-stack">
+              <a
+                id="card-macos-arm64"
+                class="btn btn-secondary"
+                href="https://github.com/AlexKley/VidKatalog/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="downloads.mac_arm_btn">Baixar .dmg (Apple Silicon)</span>
+              </a>
+              <a
+                id="card-macos-x64"
+                class="btn btn-secondary"
+                href="https://github.com/AlexKley/VidKatalog/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span data-i18n="downloads.mac_intel_btn">Baixar .dmg (Intel x86_64)</span>
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <div class="checksum-bar">
+          <span data-i18n="downloads.verify_note">
+            Verifique a integridade dos binários baixados com os hashes SHA-256 oficiais da release:
+          </span>
+          <a
+            id="card-checksum-link"
+            href="https://github.com/AlexKley/VidKatalog/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            SHA256SUMS.txt ↗
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ====================================================================
+       Footer
+       ==================================================================== -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <div class="footer-brand-row">
+            <img src="assets/vidkatalog.png" alt="VidKatalog" />
+            <span>VidKatalog</span>
+          </div>
+          <p data-i18n="footer.tagline">
+            Software livre de código aberto desenvolvido em Rust, Iced, SQLite e GStreamer com apoio do Google Antigravity.
+          </p>
+        </div>
+
+        <div class="footer-links">
+          <a
+            href="https://github.com/AlexKley/VidKatalog"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footer.source"
+          >
+            Código-fonte
+          </a>
+          <a
+            href="https://github.com/AlexKley/VidKatalog/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footer.releases"
+          >
+            Releases
+          </a>
+          <a
+            href="https://github.com/AlexKley/VidKatalog/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footer.license"
+          >
+            Licença MIT
+          </a>
+          <a
+            href="https://alexkley.github.io"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footer.portfolio"
+          >
+            Portfólio (alexkley.github.io)
+          </a>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© 2026 AlexKley — VidKatalog</span>
+        <span data-i18n="footer.made_with">Feito com Rust + Iced + SQLite</span>
+      </div>
+
+      <p class="footer-disclaimer" data-i18n="footer.disclaimer">
+        Aviso legal: VidKatalog é um projeto independente e de código aberto, sem qualquer afiliação, patrocínio ou endosso do YouTube ou da Google LLC. YouTube é uma marca registrada da Google LLC.
+      </p>
+    </div>
+  </footer>
+
+  <!-- ====================================================================
+       GitHub Releases API Integration, Real Screenshot Auto-Detection & i18n
+       ==================================================================== -->
+  <script>
+    (function () {
+      const REPO_OWNER = "AlexKley";
+      const REPO_NAME = "VidKatalog";
+      const FALLBACK_RELEASE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
+      const API_LATEST_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
+      const API_LIST_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=1`;
+
+      const COPY = {
+        pt: {
+          title: "VidKatalog — Sua Biblioteca Local de Vídeos em Rust",
+          logo: "assets/vidkatalog-logo-pt.png",
+          logoAlt: "VidKatalog — Sua Biblioteca de Vídeos",
+          "nav.preview": "Interface",
+          "nav.highlights": "Destaques",
+          "nav.downloads": "Downloads",
+          "hero.badge_loading": "Carregando última versão...",
+          "hero.headline": "sua biblioteca de vídeos sem ruído algorítmico",
+          "hero.subtitle":
+            "Organize seus vídeos do YouTube em catálogos locais, assista no player nativo com legendas, faça anotações com timestamps, transcreva e converse com IA — tudo 100% local em SQLite, escrito em Rust.",
+          "hero.dl_linux": "Download Linux (.AppImage)",
+          "hero.dl_windows": "Download Windows (.exe)",
+          "hero.repo_link": "Ver código-fonte no GitHub →",
+          "hero.macos_link": "macOS (.dmg) e ZIP Portátil",
+          "preview.caption": "Dark Mode nativo • Interface reativa construída com Iced 0.14 + GStreamer",
+          "preview.tab_library": "Biblioteca & Catálogos",
+          "preview.tab_player": "Player, Legendas & Chat IA",
+          "mock.search_placeholder": "Buscar na biblioteca (título, canal, #tag, notas)... (Ctrl+F)",
+          "mock.add_url": "+ Adicionar URL",
+          "mock.library": "BIBLIOTECA",
+          "mock.all_videos": "Todos os Vídeos",
+          "mock.favorites": "★ Favoritos",
+          "mock.unfiled": "Sem Catálogo",
+          "mock.catalog": "CATÁLOGO",
+          "mock.channels": "CANAIS INSCRITOS",
+          "mock.ws_title": "Todos os Vídeos",
+          "mock.subtitle_demo":
+            "[14:22] Separando domínio, banco SQLite e interface Iced em crates independentes.",
+          "mock.notes_title": "ANOTAÇÕES & TRANSCRIÇÃO",
+          "mock.chat_title": "CHAT IA (GEMINI / OLLAMA)",
+          "mock.chat_q": "Resuma os 3 pontos principais desse vídeo.",
+          "mock.chat_a":
+            "1) Isolamento em 3 crates; 2) Persistência local segura em SQLite WAL; 3) UI reativa sem bloqueio usando tarefas assíncronas.",
+          "highlights.kicker": "Destaques Técnicos",
+          "highlights.title": "Projetado para velocidade, privacidade e curadoria real",
+          "highlights.desc":
+            "Sem navegador pesado, sem conta obrigatória e sem recomendações infinitas roubando seu foco.",
+          "feat1.title": "100% Local & Privado (SQLite)",
+          "feat1.desc":
+            "Toda a sua biblioteca, anotações, transcrições e histórico de chat ficam exclusivamente na sua máquina em SQLite (modo WAL).",
+          "feat1.b1": "Permissões restritas (0600/0700) no banco e chaves",
+          "feat1.b2": "Exportação completa em JSON (sem vazar segredos)",
+          "feat1.b3": "Zero telemetria e cache local de miniaturas",
+          "feat2.title": "Performance Nativa (Rust + Iced)",
+          "feat2.desc":
+            "Compilado para código nativo com arquitetura Elm (MVU), inicialização rápida, baixo uso de memória e player embarcado via GStreamer.",
+          "feat2.b1": "Player nativo integrado com tela cheia e legendas CC",
+          "feat2.b2": "Busca híbrida: local instantânea + 21 resultados no YouTube",
+          "feat2.b3": "Arquitetura limpa em 3 crates e 108 testes automatizados",
+          "feat3.title": "Organização em Pastas e Favoritos",
+          "feat3.desc":
+            "Estruture seus estudos e referências com catálogos aninhados, canais inscritos, marcação de favoritos e filtros instantâneos por #tag.",
+          "feat3.b1": "Catálogos e subcatálogos hierárquicos com breadcrumb",
+          "feat3.b2": "Favoritos (★), tags normalizadas e visão Grade ou Lista",
+          "feat3.b3": "Anotações com carimbo [MM:SS] salvas por vídeo",
+          "cap1.title": "Transcrição & Chat Contextual com IA",
+          "cap1.desc":
+            "Extrai legendas do YouTube ou transcreve áudio via Google Gemini (incluindo arquivos longos pela Files API) e provedores OpenAI-compatíveis (OpenAI, Groq, OpenRouter e Ollama local).",
+          "cap2.title": "Download Local & Traduções Comunitárias",
+          "cap2.desc":
+            "Baixe vídeos em 360p, 720p ou 1080p+ para estudo offline, pré-visualize resultados da busca antes de salvar e carregue arquivos JSON de tradução da comunidade (PT-BR e EN inclusos).",
+          "downloads.kicker": "Multiplataforma",
+          "downloads.title": "Baixe a versão mais recente",
+          "downloads.desc":
+            "Links atualizados automaticamente via GitHub Releases para Linux, Windows e macOS.",
+          "downloads.linux_desc":
+            "Pacote portátil AppImage (x86_64) com traduções e suporte nativo a GStreamer e yt-dlp.",
+          "downloads.linux_btn": "Baixar .AppImage (x86_64)",
+          "downloads.win_desc":
+            "Executável direto (.exe) ou pacote portátil (.zip) contendo as DLLs do GStreamer e arquivos de idioma.",
+          "downloads.win_exe_btn": "Baixar .exe (x86_64)",
+          "downloads.win_zip_btn": "Baixar ZIP Portátil (com GStreamer)",
+          "downloads.mac_desc":
+            "Imagem de disco (.dmg) nativa para Apple Silicon (ARM64) e Macs Intel (x86_64).",
+          "downloads.mac_arm_btn": "Baixar .dmg (Apple Silicon)",
+          "downloads.mac_intel_btn": "Baixar .dmg (Intel x86_64)",
+          "downloads.verify_note":
+            "Verifique a integridade dos binários baixados com os hashes SHA-256 oficiais da release:",
+          "footer.tagline":
+            "Software livre de código aberto desenvolvido em Rust, Iced, SQLite e GStreamer com apoio do Google Antigravity.",
+          "footer.source": "Código-fonte",
+          "footer.releases": "Releases",
+          "footer.license": "Licença MIT",
+          "footer.portfolio": "Portfólio (alexkley.github.io)",
+          "footer.made_with": "Feito com Rust + Iced + SQLite",
+          "footer.disclaimer":
+            "Aviso legal: VidKatalog é um projeto independente e de código aberto, sem qualquer afiliação, patrocínio ou endosso do YouTube ou da Google LLC. YouTube é uma marca registrada da Google LLC.",
+          releasePill: (tag) => `Última release: ${tag} • Open Source • Rust + Iced + SQLite`,
+          releaseStatus: (tag, dateStr) => `Release ${tag} publicada em ${dateStr} • Links diretos carregados via GitHub API`,
+          releaseFallback: "Versão mais recente disponível no GitHub Releases",
+          windowLibrary: "VidKatalog — Todos os Vídeos",
+          windowPlayer: "VidKatalog — ▶ Clean Architecture na Prática"
+        },
+        en: {
+          title: "VidKatalog — Your Local Video Library in Rust",
+          logo: "assets/vidkatalog-logo-en.png",
+          logoAlt: "VidKatalog — Your Video Library",
+          "nav.preview": "Preview",
+          "nav.highlights": "Highlights",
+          "nav.downloads": "Downloads",
+          "hero.badge_loading": "Loading latest release...",
+          "hero.headline": "your video library without algorithmic noise",
+          "hero.subtitle":
+            "Organize YouTube videos into local catalogs, watch inside a native player with captions, take timestamped notes, transcribe, and chat with AI — 100% local in SQLite, written in Rust.",
+          "hero.dl_linux": "Download Linux (.AppImage)",
+          "hero.dl_windows": "Download Windows (.exe)",
+          "hero.repo_link": "View source code on GitHub →",
+          "hero.macos_link": "macOS (.dmg) & Portable ZIP",
+          "preview.caption": "Native Dark Mode • Reactive UI built with Iced 0.14 + GStreamer",
+          "preview.tab_library": "Library & Catalogs",
+          "preview.tab_player": "Player, Captions & AI Chat",
+          "mock.search_placeholder": "Search library (title, channel, #tag, notes)... (Ctrl+F)",
+          "mock.add_url": "+ Add URL",
+          "mock.library": "LIBRARY",
+          "mock.all_videos": "All Videos",
+          "mock.favorites": "★ Favorites",
+          "mock.unfiled": "Uncategorized",
+          "mock.catalog": "CATALOG",
+          "mock.channels": "SUBSCRIBED CHANNELS",
+          "mock.ws_title": "All Videos",
+          "mock.subtitle_demo":
+            "[14:22] Splitting domain, SQLite persistence, and Iced UI into clean crates.",
+          "mock.notes_title": "NOTES & TRANSCRIPT",
+          "mock.chat_title": "AI CHAT (GEMINI / OLLAMA)",
+          "mock.chat_q": "Summarize the 3 key takeaways from this video.",
+          "mock.chat_a":
+            "1) 3-crate Clean Architecture; 2) Local SQLite WAL persistence; 3) Non-blocking reactive UI powered by async tasks.",
+          "highlights.kicker": "Technical Highlights",
+          "highlights.title": "Built for native speed, privacy, and intentional curation",
+          "highlights.desc":
+            "No heavy browser shell, no mandatory login, and no endless recommendation feeds stealing your attention.",
+          "feat1.title": "100% Local & Private (SQLite)",
+          "feat1.desc":
+            "Your entire video library, notes, transcripts, and AI chat history stay exclusively on your machine in SQLite (WAL mode).",
+          "feat1.b1": "Hardened local file permissions (0600/0700) for DB & keys",
+          "feat1.b2": "Full portable JSON export (never leaks API keys)",
+          "feat1.b3": "Zero telemetry and offline thumbnail cache",
+          "feat2.title": "Native Performance (Rust + Iced)",
+          "feat2.desc":
+            "Compiled to native code with The Elm Architecture (MVU), instant startup, low RAM footprint, and an embedded GStreamer player.",
+          "feat2.b1": "Built-in native player with fullscreen & synced CC captions",
+          "feat2.b2": "Hybrid search: instant local + 21 YouTube results with preview",
+          "feat2.b3": "Clean 3-crate workspace backed by 108 automated tests",
+          "feat3.title": "Folders, Catalogs & Favorites",
+          "feat3.desc":
+            "Structure your learning and references with nested catalogs, subscribed channels, starred favorites, and instant #tag filtering.",
+          "feat3.b1": "Hierarchical catalogs and subcatalogs with breadcrumbs",
+          "feat3.b2": "Favorites (★), normalized #tags, and Grid or List views",
+          "feat3.b3": "Timestamped [MM:SS] study notes saved per video",
+          "cap1.title": "AI Transcription & Contextual Chat",
+          "cap1.desc":
+            "Extracts YouTube captions or transcribes audio via Google Gemini (including long files via the Files API) and OpenAI-compatible providers (OpenAI, Groq, OpenRouter, or local Ollama).",
+          "cap2.title": "Local Downloads & Community Translations",
+          "cap2.desc":
+            "Download videos in 360p, 720p, or 1080p+ for offline study, preview search results locally before saving, and drop in external community JSON locale packs (PT-BR & EN built-in).",
+          "downloads.kicker": "Cross-Platform",
+          "downloads.title": "Download the latest release",
+          "downloads.desc":
+            "Download links are automatically fetched from GitHub Releases for Linux, Windows, and macOS.",
+          "downloads.linux_desc":
+            "Portable AppImage (x86_64) bundling locales with native GStreamer and yt-dlp support.",
+          "downloads.linux_btn": "Download .AppImage (x86_64)",
+          "downloads.win_desc":
+            "Standalone executable (.exe) or portable bundle (.zip) including GStreamer runtime DLLs and locales.",
+          "downloads.win_exe_btn": "Download .exe (x86_64)",
+          "downloads.win_zip_btn": "Download Portable ZIP (with GStreamer)",
+          "downloads.mac_desc":
+            "Native disk image (.dmg) for Apple Silicon (ARM64) and Intel Macs (x86_64).",
+          "downloads.mac_arm_btn": "Download .dmg (Apple Silicon)",
+          "downloads.mac_intel_btn": "Download .dmg (Intel x86_64)",
+          "downloads.verify_note":
+            "Verify downloaded binaries using the official release SHA-256 checksums:",
+          "footer.tagline":
+            "Free open-source software built with Rust, Iced, SQLite, and GStreamer with assistance from Google Antigravity.",
+          "footer.source": "Source Code",
+          "footer.releases": "Releases",
+          "footer.license": "MIT License",
+          "footer.portfolio": "Portfolio (alexkley.github.io)",
+          "footer.made_with": "Built with Rust + Iced + SQLite",
+          "footer.disclaimer":
+            "Disclaimer: VidKatalog is an independent, open-source project and is not affiliated with, sponsored by, or endorsed by YouTube or Google LLC. YouTube is a registered trademark of Google LLC.",
+          releasePill: (tag) => `Latest release: ${tag} • Open Source • Rust + Iced + SQLite`,
+          releaseStatus: (tag, dateStr) => `Release ${tag} published on ${dateStr} • Direct links loaded via GitHub API`,
+          releaseFallback: "Latest binaries available on GitHub Releases",
+          windowLibrary: "VidKatalog — All Videos",
+          windowPlayer: "VidKatalog — ▶ Clean Architecture in Practice"
+        }
+      };
+
+      let currentLang = (navigator.language || "pt").toLowerCase().startsWith("pt") ? "pt" : "en";
+      let currentPreviewTab = "library";
+      let latestReleaseData = null;
+
+      function formatSizeMB(bytes) {
+        if (!bytes || typeof bytes !== "number") return "";
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      }
+
+      function formatDate(isoString, lang) {
+        if (!isoString) return "";
+        try {
+          return new Date(isoString).toLocaleDateString(lang === "pt" ? "pt-BR" : "en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric"
+          });
+        } catch {
+          return isoString.slice(0, 10);
+        }
+      }
+
+      function applyLanguage(lang) {
+        currentLang = COPY[lang] ? lang : "pt";
+        const dict = COPY[currentLang];
+        document.documentElement.lang = currentLang === "pt" ? "pt-BR" : "en";
+        document.title = dict.title;
+
+        const navLogo = document.getElementById("nav-logo");
+        if (navLogo) {
+          navLogo.src = dict.logo;
+          navLogo.alt = dict.logoAlt;
+        }
+
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (dict[key]) {
+            el.textContent = dict[key];
+          }
+        });
+
+        document.querySelectorAll(".lang-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.lang === currentLang);
+        });
+
+        updateWindowTitle();
+        renderReleaseLabels();
+      }
+
+      function updateWindowTitle() {
+        const titleEl = document.getElementById("mock-window-title");
+        if (!titleEl) return;
+        const dict = COPY[currentLang];
+        titleEl.textContent = currentPreviewTab === "player" ? dict.windowPlayer : dict.windowLibrary;
+      }
+
+      function renderReleaseLabels() {
+        const dict = COPY[currentLang];
+        const pillLabel = document.getElementById("release-version-label");
+        const statusNote = document.getElementById("release-status-note");
+
+        if (latestReleaseData && latestReleaseData.tag_name) {
+          if (pillLabel) pillLabel.textContent = dict.releasePill(latestReleaseData.tag_name);
+          if (statusNote) {
+            const dateStr = formatDate(latestReleaseData.published_at, currentLang);
+            statusNote.textContent = dateStr
+              ? dict.releaseStatus(latestReleaseData.tag_name, dateStr)
+              : dict.releasePill(latestReleaseData.tag_name);
+          }
+        } else {
+          if (pillLabel) pillLabel.textContent = dict.releaseFallback;
+          if (statusNote) statusNote.textContent = "";
+        }
+      }
+
+      function bindDownloadLink(id, asset, fallbackUrl, metaId) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.href = asset ? asset.browser_download_url : fallbackUrl;
+        if (asset && metaId) {
+          const metaEl = document.getElementById(metaId);
+          const sizeStr = formatSizeMB(asset.size);
+          if (metaEl && sizeStr) metaEl.textContent = sizeStr;
+        }
+      }
+
+      async function fetchLatestRelease() {
+        try {
+          let resp = await fetch(API_LATEST_URL, {
+            headers: { Accept: "application/vnd.github+json" }
+          });
+
+          let release = null;
+          if (resp.ok) {
+            release = await resp.json();
+          } else {
+            const listResp = await fetch(API_LIST_URL, {
+              headers: { Accept: "application/vnd.github+json" }
+            });
+            if (listResp.ok) {
+              const list = await listResp.json();
+              if (Array.isArray(list) && list.length > 0) {
+                release = list[0];
+              }
+            }
+          }
+
+          if (!release) {
+            renderReleaseLabels();
+            return;
+          }
+
+          latestReleaseData = release;
+          const releaseUrl = release.html_url || FALLBACK_RELEASE_URL;
+          const assets = Array.isArray(release.assets) ? release.assets : [];
+
+          const findAsset = (regex) => assets.find((a) => regex.test(a.name));
+
+          const linuxAsset = findAsset(/\.AppImage$/i);
+          const winExeAsset = findAsset(/\.exe$/i);
+          const winZipAsset = findAsset(/windows.*\.zip$/i);
+          const macArmAsset = findAsset(/macos.*(arm64|aarch64).*\.dmg$/i);
+          const macIntelAsset = findAsset(/macos.*(x86_64|x64|intel).*\.dmg$/i);
+          const checksumAsset = findAsset(/SHA256SUMS\.txt$/i);
+
+          const releasePill = document.getElementById("release-pill");
+          if (releasePill) releasePill.href = releaseUrl;
+
+          // Hero primary CTAs
+          bindDownloadLink("btn-download-linux", linuxAsset, releaseUrl, "linux-meta");
+          bindDownloadLink(
+            "btn-download-windows",
+            winExeAsset || winZipAsset,
+            releaseUrl,
+            "windows-meta"
+          );
+
+          // Platform cards
+          bindDownloadLink("card-linux-appimage", linuxAsset, releaseUrl);
+          bindDownloadLink("card-windows-exe", winExeAsset, releaseUrl);
+          bindDownloadLink("card-windows-zip", winZipAsset, releaseUrl);
+          bindDownloadLink("card-macos-arm64", macArmAsset, releaseUrl);
+          bindDownloadLink("card-macos-x64", macIntelAsset, releaseUrl);
+
+          // Checksums
+          bindDownloadLink("hero-checksum-link", checksumAsset, releaseUrl);
+          bindDownloadLink("card-checksum-link", checksumAsset, releaseUrl);
+
+          renderReleaseLabels();
+        } catch {
+          renderReleaseLabels();
+        }
+      }
+
+      // Auto-swap to real Pop!_OS screenshot if assets/screenshot.png is added
+      function setupRealScreenshotDetection() {
+        const img = document.getElementById("real-screenshot-img");
+        const wrap = document.getElementById("real-screenshot-wrap");
+        const mockup = document.getElementById("app-mockup");
+        const tabs = document.getElementById("preview-tabs");
+        if (!img || !wrap || !mockup) return;
+
+        const showReal = () => {
+          wrap.classList.add("visible");
+          mockup.classList.add("hidden");
+          if (tabs) tabs.style.display = "none";
+        };
+
+        if (img.complete && img.naturalWidth > 0) {
+          showReal();
+        } else {
+          img.addEventListener("load", () => {
+            if (img.naturalWidth > 0) showReal();
+          });
+        }
+      }
+
+      // Interactive mockup tabs
+      document.querySelectorAll(".preview-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          currentPreviewTab = tab.dataset.view;
+          document.querySelectorAll(".preview-tab").forEach((t) => {
+            t.classList.toggle("active", t === tab);
+          });
+          const lib = document.getElementById("mock-view-library");
+          const player = document.getElementById("mock-view-player");
+          if (lib && player) {
+            lib.classList.toggle("hidden", currentPreviewTab !== "library");
+            player.classList.toggle("active", currentPreviewTab === "player");
+          }
+          updateWindowTitle();
+        });
+      });
+
+      // Language buttons
+      document.querySelectorAll(".lang-btn").forEach((btn) => {
+        btn.addEventListener("click", () => applyLanguage(btn.dataset.lang));
+      });
+
+      setupRealScreenshotDetection();
+      applyLanguage(currentLang);
+      fetchLatestRelease();
+    })();
+  </script>
+</body>
+</html>
+
