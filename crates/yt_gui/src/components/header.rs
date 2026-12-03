@@ -1,5 +1,6 @@
 use iced::widget::{button, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length};
+use yt_core::I18n;
 
 use crate::app::search_input_id;
 use crate::message::Message;
@@ -7,6 +8,7 @@ use crate::state::SearchMode;
 use crate::theme::{self, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE};
 
 pub struct HeaderProps<'a> {
+    pub i18n: &'a I18n,
     pub search_mode: SearchMode,
     pub search_query: &'a str,
     pub youtube_searching: bool,
@@ -16,6 +18,7 @@ pub struct HeaderProps<'a> {
 }
 
 pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
     let brand_badge = container(
         text("▶")
             .size(TEXT_META)
@@ -35,7 +38,7 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let mode_toggle = row![
-        button(text("Local").size(TEXT_META))
+        button(text(i18n.t("header.mode_local")).size(TEXT_META))
             .on_press(Message::SetSearchMode(SearchMode::Local))
             .padding([7, 10])
             .style(if props.search_mode == SearchMode::Local {
@@ -43,7 +46,7 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
             } else {
                 theme::secondary_button_style
             }),
-        button(text("YouTube").size(TEXT_META))
+        button(text(i18n.t("header.mode_youtube")).size(TEXT_META))
             .on_press(Message::SetSearchMode(SearchMode::YouTube))
             .padding([7, 10])
             .style(if props.search_mode == SearchMode::YouTube {
@@ -56,8 +59,8 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let placeholder = match props.search_mode {
-        SearchMode::Local => "Buscar na biblioteca (título, canal, #tag, notas)... (Ctrl+F)",
-        SearchMode::YouTube => "Buscar vídeos no YouTube... (Enter para pesquisar)",
+        SearchMode::Local => i18n.t("header.search_local_placeholder"),
+        SearchMode::YouTube => i18n.t("header.search_youtube_placeholder"),
     };
 
     let search_input = text_input(placeholder, props.search_query)
@@ -78,9 +81,9 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         search_group = search_group.push(
             button(
                 text(if props.youtube_searching {
-                    "Buscando..."
+                    i18n.t("header.searching")
                 } else {
-                    "Buscar"
+                    i18n.t("header.search_button")
                 })
                 .size(TEXT_META),
             )
@@ -104,9 +107,9 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
 
     let add_url_button = button(
         text(if props.is_ingesting {
-            "Importando..."
+            i18n.t("header.importing")
         } else {
-            "+ Adicionar URL"
+            i18n.t("header.add_url")
         })
         .size(TEXT_BODY),
     )
@@ -119,9 +122,9 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
             "{} {}",
             props.total_videos,
             if props.total_videos == 1 {
-                "vídeo"
+                i18n.t("header.video_singular")
             } else {
-                "vídeos"
+                i18n.t("header.video_plural")
             }
         ))
         .size(TEXT_META)
@@ -130,21 +133,23 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .padding([6, 10])
     .style(theme::pill_neutral_style);
 
+    let settings_label = if props.settings_menu_open {
+        format!("⚙ {} ▴", i18n.t("header.settings"))
+    } else {
+        format!("⚙ {} ▾", i18n.t("header.settings"))
+    };
+
     let settings_button = button(
-        text(if props.settings_menu_open {
-            "⚙ Configurações ▴"
-        } else {
-            "⚙ Configurações ▾"
-        })
-        .size(TEXT_META)
-        .shaping(text::Shaping::Advanced),
+        text(settings_label)
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
     )
     .on_press(Message::ToggleSettingsMenu)
     .padding([8, 12])
     .style(theme::tag_chip_style(props.settings_menu_open));
 
     let help_button = button(
-        text("? Ajuda")
+        text(format!("? {}", i18n.t("header.help")))
             .size(TEXT_META)
             .shaping(text::Shaping::Advanced),
     )

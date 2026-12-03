@@ -1,6 +1,6 @@
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length};
-use yt_core::{Video, VideoFilter};
+use yt_core::{I18n, Video, VideoFilter};
 
 use crate::app::quick_url_input_id;
 use crate::components::video_card;
@@ -13,6 +13,7 @@ use crate::theme::{
 const GRID_COLUMNS: usize = 3;
 
 pub struct WorkspaceProps<'a> {
+    pub i18n: &'a I18n,
     pub breadcrumb: String,
     pub section_title: String,
     pub active_filter: VideoFilter,
@@ -30,18 +31,19 @@ pub struct WorkspaceProps<'a> {
 }
 
 pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
     let mut header_actions = row![].spacing(SPACE_SM).align_y(Alignment::Center);
 
     if props.active_channel.is_some() {
         header_actions = header_actions.push(
-            button(text("Mostrar todos os canais").size(TEXT_META))
+            button(text(i18n.t("workspace.show_all_channels")).size(TEXT_META))
                 .on_press(Message::SelectChannelFilter(None))
                 .padding([6, 10])
                 .style(theme::secondary_button_style),
         );
     } else if let VideoFilter::Folder(folder_id) = props.active_filter {
         header_actions = header_actions.push(
-            button(text("+ Subcatálogo").size(TEXT_META))
+            button(text(i18n.t("workspace.new_subcatalog")).size(TEXT_META))
                 .on_press(Message::ToggleNewFolderForm {
                     parent_id: Some(folder_id),
                 })
@@ -50,7 +52,7 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
         );
     }
 
-    let grid_toggle = button(text("Grade").size(TEXT_META))
+    let grid_toggle = button(text(i18n.t("workspace.grid")).size(TEXT_META))
         .on_press(Message::SetViewMode(ViewMode::Grid))
         .padding([6, 10])
         .style(if props.view_mode == ViewMode::Grid {
@@ -59,7 +61,7 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
             theme::secondary_button_style
         });
 
-    let list_toggle = button(text("Lista").size(TEXT_META))
+    let list_toggle = button(text(i18n.t("workspace.list")).size(TEXT_META))
         .on_press(Message::SetViewMode(ViewMode::List))
         .padding([6, 10])
         .style(if props.view_mode == ViewMode::List {
@@ -154,7 +156,7 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
             ]
             .spacing(2),
             text_input(
-                "Cole uma URL do YouTube (ex: https://www.youtube.com/watch?v=...) (Ctrl+N)",
+                props.i18n.t("workspace.quick_url_placeholder"),
                 props.quick_url_input,
             )
             .id(quick_url_input_id())
@@ -166,9 +168,9 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
             .style(theme::search_input_style),
             button(
                 text(if props.is_ingesting {
-                    "Salvando..."
+                    props.i18n.t("workspace.saving")
                 } else {
-                    "Salvar →"
+                    props.i18n.t("workspace.save_quick")
                 })
                 .size(TEXT_BODY)
                 .shaping(text::Shaping::Advanced),
@@ -210,7 +212,7 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
 
         if props.active_tag.is_some() {
             tag_row = tag_row.push(
-                button(text("Limpar filtro").size(11.0))
+                button(text(i18n.t("workspace.clear_tag_filter")).size(11.0))
                     .on_press(Message::SelectTagFilter(None))
                     .padding([4, 8])
                     .style(theme::secondary_button_style),

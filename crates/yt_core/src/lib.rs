@@ -1,5 +1,6 @@
 pub mod ai_client;
 pub mod error;
+pub mod i18n;
 pub mod models;
 pub mod stream_resolver;
 pub mod thumbnail_cache;
@@ -10,6 +11,9 @@ pub mod youtube_url;
 
 pub use ai_client::AiClient;
 pub use error::{CoreError, CoreResult};
+pub use i18n::{
+    ensure_user_locales_dir_with_template, user_locales_dir, I18n, LocaleOption, LocalePack,
+};
 pub use models::{
     normalize_tag, parse_tags_input, AiApiKey, AiProvider, Channel, ChatMessage, ChatRole, Folder,
     LibraryExport, NewAiApiKey, NewChannel, NewChatMessage, NewFolder, NewVideo, TranscriptSource,
@@ -25,7 +29,7 @@ pub use transcript_extractor::{
 pub use video_downloader::{
     default_downloads_dir, download_video_locally, DownloadQuality, DownloadedVideo,
 };
-pub use youtube_client::YouTubeClient;
+pub use youtube_client::{load_saved_youtube_api_key, save_youtube_api_key, YouTubeClient};
 pub use youtube_url::{
     canonical_video_url, extract_video_id, format_iso8601_duration, is_valid_video_id,
 };

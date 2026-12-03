@@ -1,0 +1,118 @@
+name: Release Cross-Platform Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-appimage:
+    name: Linux AppImage (x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GStreamer and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav \
+            ffmpeg \
+            curl
+          mkdir -p ~/.local/bin
+          curl -fSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o ~/.local/bin/yt-dlp
+          chmod +x ~/.local/bin/yt-dlp
+      - name: Build and package Linux AppImage
+        run: |
+          chmod +x scripts/package-linux-appimage.sh
+          ./scripts/package-linux-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/*.AppImage
+
+  macos-dmg:
+    name: macOS DMG (${{ matrix.runner }})
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-13
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GStreamer via Homebrew
+        run: |
+          brew install pkg-config gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav yt-dlp ffmpeg
+      - name: Build and package macOS DMG
+        run: |
+          chmod +x scripts/package-macos.sh
+          ./scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-dmg
+          path: dist/*.dmg
+
+  windows-exe:
+    name: Windows EXE & Portable ZIP (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GStreamer MSVC SDK
+        shell: pwsh
+        run: |
+          $gstVer = "1.24.10"
+          $runtimeUrl = "https://gstreamer.freedesktop.org/data/pkg/windows/$gstVer/msvc/gstreamer-1.0-msvc-x86_64-$gstVer.msi"
+          $develUrl = "https://gstreamer.freedesktop.org/data/pkg/windows/$gstVer/msvc/gstreamer-1.0-devel-msvc-x86_64-$gstVer.msi"
+          Invoke-WebRequest -Uri $runtimeUrl -OutFile gst-runtime.msi
+          Invoke-WebRequest -Uri $develUrl -OutFile gst-devel.msi
+          Start-Process msiexec.exe -Wait -ArgumentList "/i gst-runtime.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer\"
+          Start-Process msiexec.exe -Wait -ArgumentList "/i gst-devel.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer\"
+          echo "C:\gstreamer\1.0\msvc_x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "PKG_CONFIG_PATH=C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "GSTREAMER_1_0_ROOT_MSVC_X86_64=C:\gstreamer\1.0\msvc_x86_64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build and package Windows EXE and ZIP
+        shell: pwsh
+        run: |
+          .\scripts\package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: |
+            dist/*.exe
+            dist/*.zip
+
+  publish-release:
+    name: Publish Release
+    needs: [linux-appimage, macos-dmg, windows-exe]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub/Forgejo Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*
+          generate_release_notes: true
+

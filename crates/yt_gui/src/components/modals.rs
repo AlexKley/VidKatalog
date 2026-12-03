@@ -4,7 +4,7 @@ use iced::widget::{
     stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
-use yt_core::{AiApiKey, AiProvider, DownloadQuality};
+use yt_core::{AiApiKey, AiProvider, DownloadQuality, I18n, LocaleOption};
 
 use crate::app::{ai_key_name_input_id, modal_url_input_id};
 use crate::message::Message;
@@ -666,7 +666,9 @@ pub fn download_video_modal<'a>(props: DownloadVideoModalProps<'a>) -> Element<'
         .into()
 }
 
-pub struct SettingsPopupProps {
+pub struct SettingsPopupProps<'a> {
+    pub i18n: &'a I18n,
+    pub has_youtube_api_key: bool,
     pub ai_keys_count: usize,
     pub db_connected: bool,
     pub is_exporting_json: bool,
@@ -674,25 +676,91 @@ pub struct SettingsPopupProps {
 
 pub fn settings_popup_overlay<'a>(
     base: impl Into<Element<'a, Message>>,
-    props: SettingsPopupProps,
+    props: SettingsPopupProps<'a>,
 ) -> Element<'a, Message> {
-    let ai_badge = if props.ai_keys_count == 0 {
-        container(text("Configurar").size(10.0).color(theme::TEXT_SECONDARY))
-            .padding([2, 6])
-            .style(theme::pill_neutral_style)
+    let i18n = props.i18n;
+
+    let lang_badge = container(text(i18n.active_code()).size(10.0).color(theme::STATUS_OK))
+        .padding([2, 6])
+        .style(theme::pill_ok_style);
+
+    let language_item = button(
+        row![
+            column![
+                text(i18n.t("settings.language_title"))
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("settings.language_desc"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            lang_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenLanguageModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let yt_badge = if props.has_youtube_api_key {
+        container(
+            text(i18n.t("settings.badge_active"))
+                .size(10.0)
+                .color(theme::STATUS_OK),
+        )
+        .padding([2, 6])
+        .style(theme::pill_ok_style)
     } else {
         container(
-            text(format!(
-                "{} {}",
-                props.ai_keys_count,
-                if props.ai_keys_count == 1 {
-                    "chave"
-                } else {
-                    "chaves"
-                }
-            ))
-            .size(10.0)
-            .color(theme::STATUS_OK),
+            text(i18n.t("settings.badge_optional"))
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([2, 6])
+        .style(theme::pill_neutral_style)
+    };
+
+    let yt_key_item = button(
+        row![
+            column![
+                text(i18n.t("settings.youtube_key_title"))
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("settings.youtube_key_desc"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            yt_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenYouTubeApiKeyModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let ai_badge = if props.ai_keys_count == 0 {
+        container(
+            text(i18n.t("settings.badge_configure"))
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([2, 6])
+        .style(theme::pill_neutral_style)
+    } else {
+        container(
+            text(format!("{}", props.ai_keys_count))
+                .size(10.0)
+                .color(theme::STATUS_OK),
         )
         .padding([2, 6])
         .style(theme::pill_ok_style)
@@ -701,10 +769,10 @@ pub fn settings_popup_overlay<'a>(
     let ai_keys_item = button(
         row![
             column![
-                text("Chaves de IA")
+                text(i18n.t("settings.ai_keys_title"))
                     .size(TEXT_BODY)
                     .color(theme::TEXT_PRIMARY),
-                text("Gerenciar APIs de transcrição e chat")
+                text(i18n.t("settings.ai_keys_desc"))
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
             ]
@@ -724,13 +792,13 @@ pub fn settings_popup_overlay<'a>(
     let export_item = button(
         column![
             text(if props.is_exporting_json {
-                "Exportando JSON..."
+                i18n.t("settings.export_json_running")
             } else {
-                "Exportar JSON"
+                i18n.t("settings.export_json_title")
             })
             .size(TEXT_BODY)
             .color(theme::TEXT_PRIMARY),
-            text("Salvar biblioteca, notas, transcrições e chats")
+            text(i18n.t("settings.export_json_desc"))
                 .size(11.0)
                 .color(theme::TEXT_SECONDARY),
         ]
@@ -746,10 +814,12 @@ pub fn settings_popup_overlay<'a>(
 
     let menu_card = container(
         column![
-            text("CONFIGURAÇÕES")
+            text(i18n.t("settings.title"))
                 .size(10.0)
                 .color(theme::TEXT_SECONDARY),
             rule::horizontal(1).style(theme::subtle_rule_style),
+            language_item,
+            yt_key_item,
             ai_keys_item,
             export_item,
         ]
@@ -757,7 +827,7 @@ pub fn settings_popup_overlay<'a>(
         .width(Length::Fill),
     )
     .padding(SPACE_SM)
-    .width(Length::Fixed(290.0))
+    .width(Length::Fixed(320.0))
     .style(theme::modal_card_style);
 
     let positioned_menu = container(opaque(menu_card))
@@ -787,74 +857,71 @@ pub fn settings_popup_overlay<'a>(
     .into()
 }
 
-pub fn help_modal<'a>() -> Element<'a, Message> {
-    let header =
-        row![
-            column![
-            text("Ajuda — BeyondYouTube")
+pub fn help_modal<'a>(i18n: &'a I18n) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text(i18n.t("modal.help_title"))
                 .size(TEXT_TITLE)
                 .color(theme::TEXT_PRIMARY),
-            text("Guia rápido de organização, reprodução, transcrição com IA, downloads e atalhos.")
+            text(i18n.t("modal.help_subtitle"))
                 .size(TEXT_META)
                 .color(theme::TEXT_SECONDARY),
         ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
-                .on_press(Message::CloseModal)
-                .padding([4, 10])
-                .style(theme::icon_button_style),
-        ]
-        .align_y(Alignment::Center);
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
 
     let sections = column![
         help_section(
-            "1. Catálogos, Tags e Canais Inscritos",
+            i18n.t("help.section1_title"),
             &[
-                "• Crie catálogos raiz ou subcatálogos na barra lateral esquerda em CATÁLOGO.",
-                "• Mova vídeos entre catálogos usando o seletor em cada card ou linha da biblioteca.",
-                "• Adicione tags (#tag) em qualquer vídeo para filtrar rapidamente pelo topo da biblioteca.",
-                "• Inscreva-se em canais pelo botão '+ Inscrever' no player ou manualmente em CANAIS INSCRITOS.",
+                i18n.t("help.section1_item1"),
+                i18n.t("help.section1_item2"),
+                i18n.t("help.section1_item3"),
+                i18n.t("help.section1_item4"),
             ],
         ),
         help_section(
-            "2. Busca Local e Busca no YouTube",
+            i18n.t("help.section2_title"),
             &[
-                "• No topo, alterne entre 'Local' (pesquisa instantânea por título, canal, #tag e notas) e 'YouTube'.",
-                "• Na busca do YouTube, é possível filtrar por idioma (todas as línguas ou idioma específico), retornar até 20 vídeos e salvar individualmente ou toda a busca em um catálogo.",
-                "• Use '+ Adicionar URL' ou a barra inferior para salvar qualquer link direto do YouTube.",
+                i18n.t("help.section2_item1"),
+                i18n.t("help.section2_item2"),
+                i18n.t("help.section2_item3"),
             ],
         ),
         help_section(
-            "3. Player Integrado, Anotações e Legendas",
+            i18n.t("help.section3_title"),
             &[
-                "• Clique em '▶ Assistir' para reproduzir o vídeo dentro do próprio aplicativo (via GStreamer + yt-dlp).",
-                "• Use '⛶ Tela Cheia' para assistir sem barras laterais (pressione Esc para sair).",
-                "• Na coluna direita, faça anotações com '+ Carimbo [MM:SS]' e clique em 'Salvar Notas na Base' (salvas por ID do vídeo).",
-                "• Clique em 'CC Legendas' na barra do player para exibir legendas sincronizadas a partir da transcrição salva.",
+                i18n.t("help.section3_item1"),
+                i18n.t("help.section3_item2"),
+                i18n.t("help.section3_item3"),
+                i18n.t("help.section3_item4"),
             ],
         ),
         help_section(
-            "4. Transcrição e Chat com IA",
+            i18n.t("help.section4_title"),
             &[
-                "• Abra '⚙ Configurações → Chaves de IA' para cadastrar, editar ou remover uma ou mais chaves nomeadas (Google Gemini, OpenAI, Groq, OpenRouter ou Ollama).",
-                "• Na aba 'Transcrição' do player, clique em 'Extrair Legenda' (puxa legendas do YouTube com fallback automático para IA) ou 'Transcrever c/ IA'.",
-                "• Logo abaixo das anotações, use o 'CHAT IA' para fazer perguntas sobre o vídeo; o histórico da conversa fica salvo na base para cada vídeo.",
+                i18n.t("help.section4_item1"),
+                i18n.t("help.section4_item2"),
+                i18n.t("help.section4_item3"),
             ],
         ),
         help_section(
-            "5. Download Local e Exportação em JSON",
+            i18n.t("help.section5_title"),
             &[
-                "• Clique em '↓' no card do vídeo ou '↓ Baixar' no player para baixar o vídeo localmente escolhendo a qualidade: Baixa (360p), Média (720p) ou Alta (1080p+).",
-                "• Em '⚙ Configurações → Exportar JSON', exporte catálogos, canais, vídeos, tags, notas, transcrições e conversas de IA para um arquivo JSON reutilizável em outros programas (sem incluir suas chaves secretas de IA).",
+                i18n.t("help.section5_item1"),
+                i18n.t("help.section5_item2"),
+                i18n.t("help.section5_item3"),
             ],
         ),
         help_section(
-            "6. Atalhos de Teclado",
-            &[
-                "• Ctrl + F: foca imediatamente na barra de busca.",
-                "• Esc: fecha menus/modais abertos, sai da tela cheia ou volta do player para a biblioteca.",
-            ],
+            i18n.t("help.section6_title"),
+            &[i18n.t("help.section6_item1"), i18n.t("help.section6_item2")],
         ),
     ]
     .spacing(SPACE_SM)
@@ -867,7 +934,7 @@ pub fn help_modal<'a>() -> Element<'a, Message> {
 
     let footer = row![
         space::horizontal(),
-        button(text("Fechar").size(TEXT_BODY))
+        button(text(i18n.t("modal.close")).size(TEXT_BODY))
             .on_press(Message::CloseModal)
             .padding([8, 16])
             .style(theme::primary_button_style),
@@ -904,4 +971,183 @@ fn help_section<'a>(title: &'a str, bullets: &[&'a str]) -> Element<'a, Message>
         .width(Length::Fill)
         .style(theme::inset_panel_style)
         .into()
+}
+
+pub struct YouTubeApiKeyModalProps<'a> {
+    pub key_input: &'a str,
+    pub has_saved_key: bool,
+}
+
+pub fn youtube_api_key_modal<'a>(props: YouTubeApiKeyModalProps<'a>) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text("Chave API do YouTube (Opcional)")
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text("Sem chave, a busca já funciona automaticamente via yt-dlp. Com uma chave YouTube Data API v3, a busca fica mais rápida e suporta filtro nativo por idioma.")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let key_field =
+        column![
+        text("YOUTUBE_API_KEY")
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        text_input("Cole sua chave da YouTube Data API v3 (AIza...)...", props.key_input)
+            .secure(true)
+            .on_input(Message::YouTubeApiKeyInputChanged)
+            .on_submit(Message::SaveYouTubeApiKey)
+            .padding([8, 10])
+            .size(TEXT_META)
+            .style(theme::search_input_style),
+        text("Armazenada localmente na sua pasta de usuário (nunca incluída na exportação JSON).")
+            .size(11.0)
+            .color(theme::TEXT_SECONDARY),
+    ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill);
+
+    let mut actions = row![]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    if props.has_saved_key {
+        actions = actions.push(
+            button(text("Remover Chave").size(TEXT_META))
+                .on_press(Message::ClearYouTubeApiKey)
+                .padding([8, 12])
+                .style(theme::danger_icon_button_style),
+        );
+    }
+
+    actions = actions
+        .push(space::horizontal())
+        .push(
+            button(text("Cancelar").size(TEXT_BODY))
+                .on_press(Message::CloseModal)
+                .padding([8, 14])
+                .style(theme::secondary_button_style),
+        )
+        .push(
+            button(text("Salvar Chave").size(TEXT_BODY))
+                .on_press_maybe(
+                    (!props.key_input.trim().is_empty()).then_some(Message::SaveYouTubeApiKey),
+                )
+                .padding([8, 16])
+                .style(theme::primary_button_style),
+        );
+
+    container(
+        column![header, key_field, actions]
+            .spacing(SPACE_MD)
+            .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(560.0))
+    .style(theme::modal_card_style)
+    .into()
+}
+
+pub struct LanguageModalProps<'a> {
+    pub i18n: &'a I18n,
+    pub available_locales: Vec<LocaleOption>,
+    pub selected_locale: LocaleOption,
+    pub user_locales_dir: String,
+}
+
+pub fn language_modal<'a>(props: LanguageModalProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
+    let header = row![
+        column![
+            text(i18n.t("modal.language_title"))
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text(i18n.t("modal.language_subtitle"))
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let picker = column![
+        text(i18n.t("settings.language_title"))
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        pick_list(
+            props.available_locales,
+            Some(props.selected_locale),
+            Message::SelectAppLocale
+        )
+        .text_size(TEXT_BODY)
+        .padding([8, 12])
+        .width(Length::Fill)
+        .style(theme::folder_pick_list_style),
+    ]
+    .spacing(SPACE_XS)
+    .width(Length::Fill);
+
+    let community_box = container(
+        column![
+            text(i18n.t("modal.language_folder_label"))
+                .size(TEXT_META)
+                .color(theme::TEXT_PRIMARY),
+            text(props.user_locales_dir)
+                .size(11.0)
+                .color(theme::STATUS_OK),
+            text(i18n.t("modal.language_how_to"))
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            row![
+                button(text(i18n.t("modal.language_open_folder")).size(TEXT_META))
+                    .on_press(Message::OpenLocalesFolder)
+                    .padding([7, 12])
+                    .style(theme::secondary_button_style),
+                button(text(i18n.t("modal.language_reload")).size(TEXT_META))
+                    .on_press(Message::ReloadLocales)
+                    .padding([7, 12])
+                    .style(theme::secondary_button_style),
+            ]
+            .spacing(SPACE_SM),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_MD)
+    .width(Length::Fill)
+    .style(theme::inset_panel_style);
+
+    let footer = row![
+        space::horizontal(),
+        button(text(i18n.t("modal.close")).size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 16])
+            .style(theme::primary_button_style),
+    ]
+    .width(Length::Fill);
+
+    container(
+        column![header, picker, community_box, footer]
+            .spacing(SPACE_MD)
+            .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(600.0))
+    .style(theme::modal_card_style)
+    .into()
 }

@@ -6,7 +6,7 @@ use iced::widget::{
     text_editor, text_input,
 };
 use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
-use yt_core::{ChatMessage, ChatRole, Video, VideoTranscript};
+use yt_core::{ChatMessage, ChatRole, I18n, Video, VideoTranscript};
 
 use crate::app::{chat_input_id, tag_editor_input_id};
 use crate::message::Message;
@@ -19,6 +19,8 @@ use crate::theme::{
 const SIDE_PANEL_WIDTH: f32 = 380.0;
 
 pub struct PlayerViewProps<'a> {
+    pub i18n: &'a I18n,
+    pub is_preview: bool,
     pub video: &'a Video,
     pub catalog_name: &'a str,
     pub is_channel_subscribed: bool,
@@ -176,9 +178,9 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
             row![
                 button(
                     text(if props.is_playing {
-                        "⏸ Pausar"
+                        props.i18n.t("player.pause")
                     } else {
-                        "▶ Reproduzir"
+                        props.i18n.t("player.play")
                     })
                     .size(TEXT_BODY)
                     .shaping(text::Shaping::Advanced),
@@ -221,9 +223,9 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
                     .width(Length::Fixed(36.0)),
                 button(
                     text(if props.show_subtitles && props.has_subtitle_cues {
-                        "CC Legendas ✓"
+                        format!("{} ✓", props.i18n.t("player.captions"))
                     } else {
-                        "CC Legendas"
+                        props.i18n.t("player.captions").to_string()
                     })
                     .size(TEXT_META)
                     .shaping(text::Shaping::Advanced),
@@ -235,9 +237,9 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
                 )),
                 button(
                     text(if props.show_notes_panel {
-                        "Ocultar Painel"
+                        props.i18n.t("player.hide_panel")
                     } else {
-                        "Notas & IA"
+                        props.i18n.t("player.notes_ai")
                     })
                     .size(TEXT_META),
                 )
@@ -246,9 +248,9 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
                 .style(theme::tag_chip_style(props.show_notes_panel)),
                 button(
                     text(if props.is_fullscreen {
-                        "⤢ Sair Tela Cheia"
+                        props.i18n.t("player.exit_fullscreen")
                     } else {
-                        "⛶ Tela Cheia"
+                        props.i18n.t("player.fullscreen")
                     })
                     .size(TEXT_META)
                     .shaping(text::Shaping::Advanced),
@@ -272,7 +274,7 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
 
-    if !props.is_fullscreen {
+    if !props.is_fullscreen && !props.is_preview {
         let mut tag_chips = row![text("TAGS:").size(11.0).color(theme::TEXT_SECONDARY)]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center);
@@ -368,60 +370,22 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
             .into();
     }
 
+    let i18n = props.i18n;
     let back_btn = button(
-        text("← Voltar")
-            .size(TEXT_META)
-            .shaping(text::Shaping::Advanced),
+        text(if props.is_preview {
+            i18n.t("player.back_to_search")
+        } else {
+            i18n.t("player.back")
+        })
+        .size(TEXT_META)
+        .shaping(text::Shaping::Advanced),
     )
     .on_press(Message::ClosePlayer)
     .padding([6, 12])
     .style(theme::secondary_button_style);
 
-    let subscribe_btn = button(
-        text(if props.is_channel_subscribed {
-            "✓ Inscrito"
-        } else {
-            "+ Inscrever"
-        })
-        .size(11.0)
-        .shaping(text::Shaping::Advanced),
-    )
-    .on_press(Message::ToggleSubscribeChannel(video.channel_title.clone()))
-    .padding([3, 8])
-    .style(theme::tag_chip_style(props.is_channel_subscribed));
-
-    let catalog_pill = container(
-        text(props.catalog_name)
-            .size(TEXT_META)
-            .color(theme::TEXT_SECONDARY),
-    )
-    .padding([4, 10])
-    .style(theme::pill_neutral_style);
-
-    let fav_btn = button(
-        text(if video.is_favorite {
-            "★ Favorito"
-        } else {
-            "☆ Favoritar"
-        })
-        .size(TEXT_META)
-        .shaping(text::Shaping::Advanced),
-    )
-    .on_press(Message::ToggleFavorite(video.id.clone()))
-    .padding([6, 10])
-    .style(theme::favorite_button_style(video.is_favorite));
-
-    let download_btn = button(
-        text("↓ Baixar")
-            .size(TEXT_META)
-            .shaping(text::Shaping::Advanced),
-    )
-    .on_press(Message::OpenDownloadModal(video.id.clone()))
-    .padding([6, 10])
-    .style(theme::secondary_button_style);
-
     let open_browser_btn = button(
-        text("↗ Navegador")
+        text(i18n.t("player.browser"))
             .size(TEXT_META)
             .shaping(text::Shaping::Advanced),
     )
@@ -429,37 +393,99 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
     .padding([6, 10])
     .style(theme::secondary_button_style);
 
-    let copy_btn = button(text("Copiar Link").size(TEXT_META))
+    let copy_btn = button(text(i18n.t("player.copy_link")).size(TEXT_META))
         .on_press(Message::CopyVideoUrl(video.url.clone()))
         .padding([6, 10])
         .style(theme::secondary_button_style);
 
-    let header_bar = row![
+    let mut header_bar = row![
         back_btn,
         column![
             text(&video.title)
                 .size(TEXT_TITLE)
                 .color(theme::TEXT_PRIMARY),
-            row![
-                text(&video.channel_title)
+            if props.is_preview {
+                row![text(&video.channel_title)
                     .size(TEXT_META)
-                    .color(theme::TEXT_SECONDARY),
-                subscribe_btn,
-            ]
-            .spacing(SPACE_SM)
-            .align_y(Alignment::Center),
+                    .color(theme::TEXT_SECONDARY),]
+                .spacing(SPACE_SM)
+                .align_y(Alignment::Center)
+            } else {
+                let subscribe_btn = button(
+                    text(if props.is_channel_subscribed {
+                        "✓ Inscrito"
+                    } else {
+                        "+ Inscrever"
+                    })
+                    .size(11.0)
+                    .shaping(text::Shaping::Advanced),
+                )
+                .on_press(Message::ToggleSubscribeChannel(video.channel_title.clone()))
+                .padding([3, 8])
+                .style(theme::tag_chip_style(props.is_channel_subscribed));
+
+                row![
+                    text(&video.channel_title)
+                        .size(TEXT_META)
+                        .color(theme::TEXT_SECONDARY),
+                    subscribe_btn,
+                ]
+                .spacing(SPACE_SM)
+                .align_y(Alignment::Center)
+            },
         ]
         .spacing(2)
         .width(Length::Fill),
-        catalog_pill,
-        fav_btn,
-        download_btn,
-        open_browser_btn,
-        copy_btn,
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
     .width(Length::Fill);
+
+    if props.is_preview {
+        header_bar = header_bar.push(
+            button(text(i18n.t("player.save_to_library")).size(TEXT_META))
+                .on_press(Message::SavePreviewVideoToLibrary)
+                .padding([7, 14])
+                .style(theme::primary_button_style),
+        );
+    } else {
+        let catalog_pill = container(
+            text(props.catalog_name)
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([4, 10])
+        .style(theme::pill_neutral_style);
+
+        let fav_btn = button(
+            text(if video.is_favorite {
+                "★ Favorito"
+            } else {
+                "☆ Favoritar"
+            })
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::ToggleFavorite(video.id.clone()))
+        .padding([6, 10])
+        .style(theme::favorite_button_style(video.is_favorite));
+
+        let download_btn = button(
+            text(i18n.t("card.download"))
+                .size(TEXT_META)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::OpenDownloadModal(video.id.clone()))
+        .padding([6, 10])
+        .style(theme::secondary_button_style);
+
+        header_bar = header_bar
+            .push(catalog_pill)
+            .push(fav_btn)
+            .push(download_btn);
+    }
+
+    header_bar = header_bar.push(open_browser_btn).push(copy_btn);
 
     let mut main_layout = column![header_bar]
         .spacing(SPACE_MD)
@@ -503,8 +529,34 @@ fn status_banner_bar<'a>(banner: &'a StatusBanner) -> Element<'a, Message> {
 }
 
 fn right_side_column<'a>(props: &PlayerViewProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
+    if props.is_preview {
+        return container(
+            column![
+                text(i18n.t("player.notes_ai"))
+                    .size(TEXT_TITLE)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("player.preview_panel_hint"))
+                    .size(TEXT_META)
+                    .color(theme::TEXT_SECONDARY),
+                button(text(i18n.t("player.save_to_library")).size(TEXT_BODY))
+                    .on_press(Message::SavePreviewVideoToLibrary)
+                    .padding([8, 14])
+                    .width(Length::Fill)
+                    .style(theme::primary_button_style),
+            ]
+            .spacing(SPACE_MD)
+            .width(Length::Fill),
+        )
+        .padding(SPACE_LG)
+        .width(Length::Fixed(SIDE_PANEL_WIDTH))
+        .height(Length::Fill)
+        .style(theme::card_style)
+        .into();
+    }
+
     let tab_bar = row![
-        button(text("Anotações").size(TEXT_META))
+        button(text(i18n.t("player.tab_notes")).size(TEXT_META))
             .on_press(Message::SelectSidePanelTab(SidePanelTab::Notes))
             .padding([5, 10])
             .style(if props.side_panel_tab == SidePanelTab::Notes {
@@ -514,9 +566,9 @@ fn right_side_column<'a>(props: &PlayerViewProps<'a>) -> Element<'a, Message> {
             }),
         button(
             text(if props.transcript.is_some() {
-                "Transcrição ✓"
+                format!("{} ✓", i18n.t("player.tab_transcript"))
             } else {
-                "Transcrição"
+                i18n.t("player.tab_transcript").to_string()
             })
             .size(TEXT_META)
             .shaping(text::Shaping::Advanced)
