@@ -55,20 +55,20 @@ O principal erro arquitetural observado é **confiar implicitamente em dados lid
 
 > **Nota de ambiente:** `cargo-audit` não estava instalado no ambiente local (`which cargo-audit` retornou ausente). A inspeção foi realizada manualmente sobre `Cargo.toml`, `Cargo.lock` (629 pacotes resolvidos), `cargo tree`, `.github/workflows/release.yml` e `scripts/*`.
 
-### Versões Críticas Inspecionadas (`Cargo.lock`)
+### Versões Críticas Inspecionadas e Remediação do `cargo audit` (GitHub Actions)
 
-| Crate | Versão Travada | Avaliação |
-| :--- | :--- | :--- |
-| `sqlx` / `sqlx-sqlite` | `0.8.6` (`libsqlite3-sys 0.30.1`) | Atualizado; versão livre de CVEs conhecidas de SQLite/sqlx 0.7/0.8.0. |
-| `reqwest` | `0.12.28` (`rustls-tls`, `default-features = false`) | Atualizado; usa `rustls 0.23.46`, `rustls-webpki 0.103.17`, `ring 0.17.14`, `hyper 1.13.0`. |
-| `iced` | `0.14.0` (`image 0.25.10`, `winit 0.30.13`, `wgpu 27.0.1`) | Atualizado. |
-| `open` | `5.4.5` | Atualizado (porém requer validação de entrada pelo chamador — ver `SEC-02`). |
-| `tokio` | `1.54.1` | Atualizado. |
-| `url` / `idna` | `2.5.9` / `1.1.0` | Atualizado. |
-| `gstreamer` / `glib` | `0.23.7` / `0.20.12` | Atualizado na linha 0.23; depende das libs nativas de sistema/MSI (ver `SEC-08`). |
-| `dotenvy` | `0.15.7` | Fork mantido de `dotenv`, sem CVEs (atenção ao uso de `dotenvy::dotenv()` em CWD — ver `SEC-10`). |
-| `paste` *(transitiva)* | `1.0.15` | **RUSTSEC-2024-0436 (Unmaintained):** arquivado pelo mantenedor; usado apenas em tempo de compilação (proc-macro) por `gstreamer 0.23.7` e `rav1e 0.8.1`. Sem impacto em runtime. |
-| `rsa` *(inativa no lockfile)* | `0.9.10` | **RUSTSEC-2023-0071 (Marvin Attack):** consta no `Cargo.lock` via `sqlx-mysql 0.8.6` (não compilada no binário atual porque apenas `sqlite` está ativo; confirmar via `cargo tree -i rsa` vazio). |
+Na execução do novo gate `security-checks` (`cargo audit`) no GitHub Actions, foram identificadas **2 vulnerabilidades bloqueantes** e **1 crate yanked**, todas **corrigidas nesta branch**:
+
+| Crate | Antes | Depois | Advisory | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `sqlx` / `libsqlite3-sys` | `0.8.6` / `0.30.1` | **`0.9.1` / `0.40.0`** | `RUSTSEC-2026-0459` (CVE-2026-119375, CVSS 6.8) | ✅ **Corrigido** (SQLite >= 3.54.0 + `SqlSafeStr` em compile-time) |
+| `rsa` *(via `sqlx-mysql`)* | `0.9.10` | **Removido do `Cargo.lock`** | `RUSTSEC-2023-0071` (Marvin Attack, CVSS 5.9) | ✅ **Corrigido** (`sqlx 0.9` tornou `mysql-rsa` opcional) |
+| `pin-project-lite` | `0.2.18` (yanked) | **`0.2.19`** | Warning `yanked` | ✅ **Corrigido** |
+| `rustls` | `0.23.46` | **`0.23.47`** | Atualização preventiva | ✅ Atualizado |
+| `reqwest` | `0.12.28` (`rustls-tls`) | `0.12.28` | Sem vulnerabilidades | ✅ OK |
+| `iced` / `open` / `tokio` | `0.14.0` / `5.4.5` / `1.54.1` | `0.14.0` / `5.4.5` / `1.54.1` | Sem vulnerabilidades diretas | ✅ OK |
+| `lru` *(transitiva via `iced_wgpu -> cryoglyph`)* | `0.16.4` | `0.16.4` | `RUSTSEC-2026-0253` (warning `unsound`) | ⚠️ Aguardando upstream `cryoglyph`/`iced` (`lru >= 0.18.4`); não explorável aqui (chaves de glifo sem `Drop` customizado que dê panic) |
+| `paste`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive` | transitivas (`iced` / `gstreamer`) | — | Warnings `unmaintained` (sem upgrade upstream) | ℹ️ Monitoramento contínuo no CI (`cargo audit` aprova com 0 erros) |
 
 ---
 
