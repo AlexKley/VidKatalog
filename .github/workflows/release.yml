@@ -113,7 +113,7 @@ jobs:
       - name: Install GStreamer MSVC SDK
         shell: pwsh
         run: |
-          $gstVer = "1.24.10"
+          $gstVer = "1.26.10"
           $runtimeUrl = "https://gstreamer.freedesktop.org/data/pkg/windows/$gstVer/msvc/gstreamer-1.0-msvc-x86_64-$gstVer.msi"
           $develUrl = "https://gstreamer.freedesktop.org/data/pkg/windows/$gstVer/msvc/gstreamer-1.0-devel-msvc-x86_64-$gstVer.msi"
           Invoke-WebRequest -Uri $runtimeUrl -OutFile gst-runtime.msi
@@ -128,11 +128,19 @@ jobs:
           if ($expectedDevel -notmatch '^[0-9a-f]{64}$') { throw "Invalid devel SHA-256 format!" }
           $actualDevel = (Get-FileHash gst-devel.msi -Algorithm SHA256).Hash.ToLower()
           if ($actualDevel -ne $expectedDevel) { throw "GStreamer devel MSI SHA-256 mismatch!" }
-          Start-Process msiexec.exe -Wait -ArgumentList "/i gst-runtime.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer\"
-          Start-Process msiexec.exe -Wait -ArgumentList "/i gst-devel.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer\"
-          echo "C:\gstreamer\1.0\msvc_x86_64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          echo "PKG_CONFIG_PATH=C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          echo "GSTREAMER_1_0_ROOT_MSVC_X86_64=C:\gstreamer\1.0\msvc_x86_64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $p1 = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i gst-runtime.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer"
+          if ($p1.ExitCode -ne 0) { throw "GStreamer runtime MSI install failed with exit code $($p1.ExitCode)" }
+          $p2 = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i gst-devel.msi /qn ADDLOCAL=ALL INSTALLDIR=C:\gstreamer"
+          if ($p2.ExitCode -ne 0) { throw "GStreamer devel MSI install failed with exit code $($p2.ExitCode)" }
+          $gstRoot = @(
+            "C:\gstreamer\1.0\msvc_x86_64",
+            "C:\Program Files\gstreamer\1.0\msvc_x86_64"
+          ) | Where-Object { Test-Path (Join-Path $_ "lib\pkgconfig") } | Select-Object -First 1
+          if (-not $gstRoot) { throw "GStreamer installation directory not found after MSI install!" }
+          Write-Host "Using GStreamer SDK at: $gstRoot"
+          echo "$gstRoot\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "PKG_CONFIG_PATH=$gstRoot\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "GSTREAMER_1_0_ROOT_MSVC_X86_64=$gstRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build and package Windows EXE and ZIP
         shell: pwsh
         run: |
