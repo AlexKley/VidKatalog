@@ -114,14 +114,15 @@ enum ActiveModal {
         completed_size_bytes: Option<u64>,
         error: Option<String>,
     },
+    Help,
 }
 
 pub struct App {
     db: Option<Database>,
-    db_display_path: String,
     has_youtube_api_key: bool,
     last_download_dir: String,
     is_exporting_json: bool,
+    settings_menu_open: bool,
     folders: Vec<Folder>,
     channels: Vec<Channel>,
     ai_keys: Vec<AiApiKey>,
@@ -159,10 +160,10 @@ impl App {
         let last_download_dir = default_downloads_dir().to_string_lossy().into_owned();
         let app = Self {
             db: None,
-            db_display_path: "Conectando...".to_string(),
             has_youtube_api_key,
             last_download_dir,
             is_exporting_json: false,
+            settings_menu_open: false,
             folders: Vec::new(),
             channels: Vec::new(),
             ai_keys: Vec::new(),
@@ -259,7 +260,6 @@ impl App {
         match message {
             Message::DatabaseReady(Ok(loaded)) => {
                 self.db = Some(loaded.db);
-                self.db_display_path = loaded.db_display_path;
                 self.folders = loaded.snapshot.folders;
                 self.videos = loaded.snapshot.videos;
                 self.channels = loaded.snapshot.channels;
@@ -268,7 +268,6 @@ impl App {
                 Task::none()
             }
             Message::DatabaseReady(Err(err)) => {
-                self.db_display_path = "Erro ao abrir banco".to_string();
                 self.set_error(format!("Falha ao inicializar SQLite: {err}"));
                 Task::none()
             }
@@ -634,6 +633,7 @@ impl App {
                 )
             }
             Message::OpenAiKeysModal => {
+                self.settings_menu_open = false;
                 self.active_modal = Some(ActiveModal::AiKeys {
                     editing_key_id: None,
                     name_input: String::new(),
@@ -999,6 +999,7 @@ impl App {
                 Message::ExternalOpenFinished,
             ),
             Message::ExportLibraryJson => {
+                self.settings_menu_open = false;
                 if self.is_exporting_json {
                     return Task::none();
                 }
@@ -1027,6 +1028,19 @@ impl App {
             Message::LibraryJsonExported(Err(err)) => {
                 self.is_exporting_json = false;
                 self.set_error(format!("Falha ao exportar JSON: {err}"));
+                Task::none()
+            }
+            Message::ToggleSettingsMenu => {
+                self.settings_menu_open = !self.settings_menu_open;
+                Task::none()
+            }
+            Message::CloseSettingsMenu => {
+                self.settings_menu_open = false;
+                Task::none()
+            }
+            Message::OpenHelpModal => {
+                self.settings_menu_open = false;
+                self.active_modal = Some(ActiveModal::Help);
                 Task::none()
             }
             Message::CloseModal => {
@@ -1995,7 +2009,10 @@ impl App {
                 Task::batch([exit_fs, operation::focus(search_input_id())])
             }
             Message::EscapePressed => {
-                if self.active_modal.is_some() {
+                if self.settings_menu_open {
+                    self.settings_menu_open = false;
+                    Task::none()
+                } else if self.active_modal.is_some() {
                     self.active_modal = None;
                     Task::none()
                 } else if self.editing_tags_video_id.is_some() {
@@ -2059,14 +2076,11 @@ impl App {
         let unfiled_count = self.videos.iter().filter(|v| v.folder_id.is_none()).count();
 
         let top_bar = header::view(header::HeaderProps {
-            db_display_path: &self.db_display_path,
-            db_connected: self.db.is_some(),
             search_mode: self.search_mode,
             search_query: &self.search_query,
             youtube_searching: self.youtube_searching,
             total_videos: self.videos.len(),
-            ai_keys_count: self.ai_keys.len(),
-            is_exporting_json: self.is_exporting_json,
+            settings_menu_open: self.settings_menu_open,
             is_ingesting: self.is_ingesting,
         });
 
@@ -2201,7 +2215,21 @@ impl App {
                     base
                 }
             }
-            None => base,
+            Some(ActiveModal::Help) => modals::modal_overlay(base, modals::help_modal()),
+            None => {
+                if self.settings_menu_open {
+                    modals::settings_popup_overlay(
+                        base,
+                        modals::SettingsPopupProps {
+                            ai_keys_count: self.ai_keys.len(),
+                            db_connected: self.db.is_some(),
+                            is_exporting_json: self.is_exporting_json,
+                        },
+                    )
+                } else {
+                    base
+                }
+            }
         }
     }
 
@@ -2421,17 +2449,7 @@ async fn initialize_database() -> Result<DatabaseLoaded, String> {
         .map_err(|err| err.to_string())?;
     let snapshot = load_library_snapshot(db.clone()).await?;
 
-    let display = db_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| format!("~/{APP_DATA_DIR}/{name}"))
-        .unwrap_or_else(|| db_path.display().to_string());
-
-    Ok(DatabaseLoaded {
-        db,
-        db_display_path: display,
-        snapshot,
-    })
+    Ok(DatabaseLoaded { db, snapshot })
 }
 
 async fn load_library_snapshot(db: Database) -> Result<LibrarySnapshot, String> {
@@ -3018,6 +3036,16 @@ mod tests {
         ));
 
         let _ = app.update(Message::CloseModal);
+        assert!(app.active_modal.is_none());
+
+        // Settings popup toggles and auto-closes when opening AI Keys or Help
+        assert!(!app.settings_menu_open);
+        let _ = app.update(Message::ToggleSettingsMenu);
+        assert!(app.settings_menu_open);
+        let _ = app.update(Message::OpenHelpModal);
+        assert!(!app.settings_menu_open);
+        assert!(matches!(app.active_modal, Some(ActiveModal::Help)));
+        let _ = app.update(Message::EscapePressed);
         assert!(app.active_modal.is_none());
     }
 }

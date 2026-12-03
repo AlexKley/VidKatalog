@@ -74,6 +74,11 @@ pub enum Message {
     ExportLibraryJson,
     LibraryJsonExported(Result<JsonExportSummary, String>),
 
+    // Header Settings popup & Help screen
+    ToggleSettingsMenu,
+    CloseSettingsMenu,
+    OpenHelpModal,
+
     CloseModal,
 
     // Catalog (Folder) CRUD
@@ -173,7 +178,6 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub struct DatabaseLoaded {
     pub db: Database,
-    pub db_display_path: String,
     pub snapshot: LibrarySnapshot,
 }
 

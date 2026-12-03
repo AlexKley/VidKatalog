@@ -1,8 +1,9 @@
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     button, center, column, container, mouse_area, opaque, pick_list, row, rule, scrollable, space,
     stack, text, text_editor, text_input,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 use yt_core::{AiApiKey, AiProvider, DownloadQuality};
 
 use crate::app::{ai_key_name_input_id, modal_url_input_id};
@@ -662,5 +663,245 @@ pub fn download_video_modal<'a>(props: DownloadVideoModalProps<'a>) -> Element<'
         .padding(SPACE_LG)
         .width(Length::Fixed(560.0))
         .style(theme::modal_card_style)
+        .into()
+}
+
+pub struct SettingsPopupProps {
+    pub ai_keys_count: usize,
+    pub db_connected: bool,
+    pub is_exporting_json: bool,
+}
+
+pub fn settings_popup_overlay<'a>(
+    base: impl Into<Element<'a, Message>>,
+    props: SettingsPopupProps,
+) -> Element<'a, Message> {
+    let ai_badge = if props.ai_keys_count == 0 {
+        container(text("Configurar").size(10.0).color(theme::TEXT_SECONDARY))
+            .padding([2, 6])
+            .style(theme::pill_neutral_style)
+    } else {
+        container(
+            text(format!(
+                "{} {}",
+                props.ai_keys_count,
+                if props.ai_keys_count == 1 {
+                    "chave"
+                } else {
+                    "chaves"
+                }
+            ))
+            .size(10.0)
+            .color(theme::STATUS_OK),
+        )
+        .padding([2, 6])
+        .style(theme::pill_ok_style)
+    };
+
+    let ai_keys_item = button(
+        row![
+            column![
+                text("Chaves de IA")
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text("Gerenciar APIs de transcrição e chat")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            ai_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenAiKeysModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let export_item = button(
+        column![
+            text(if props.is_exporting_json {
+                "Exportando JSON..."
+            } else {
+                "Exportar JSON"
+            })
+            .size(TEXT_BODY)
+            .color(theme::TEXT_PRIMARY),
+            text("Salvar biblioteca, notas, transcrições e chats")
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    )
+    .on_press_maybe(
+        (props.db_connected && !props.is_exporting_json).then_some(Message::ExportLibraryJson),
+    )
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let menu_card = container(
+        column![
+            text("CONFIGURAÇÕES")
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            ai_keys_item,
+            export_item,
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_SM)
+    .width(Length::Fixed(290.0))
+    .style(theme::modal_card_style);
+
+    let positioned_menu = container(opaque(menu_card))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .padding(Padding {
+            top: 56.0,
+            right: 96.0,
+            bottom: 0.0,
+            left: 0.0,
+        });
+
+    stack![
+        base.into(),
+        mouse_area(
+            container(space::horizontal())
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::CloseSettingsMenu),
+        positioned_menu,
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+pub fn help_modal<'a>() -> Element<'a, Message> {
+    let header =
+        row![
+            column![
+            text("Ajuda — BeyondYouTube")
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text("Guia rápido de organização, reprodução, transcrição com IA, downloads e atalhos.")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+                .on_press(Message::CloseModal)
+                .padding([4, 10])
+                .style(theme::icon_button_style),
+        ]
+        .align_y(Alignment::Center);
+
+    let sections = column![
+        help_section(
+            "1. Catálogos, Tags e Canais Inscritos",
+            &[
+                "• Crie catálogos raiz ou subcatálogos na barra lateral esquerda em CATÁLOGO.",
+                "• Mova vídeos entre catálogos usando o seletor em cada card ou linha da biblioteca.",
+                "• Adicione tags (#tag) em qualquer vídeo para filtrar rapidamente pelo topo da biblioteca.",
+                "• Inscreva-se em canais pelo botão '+ Inscrever' no player ou manualmente em CANAIS INSCRITOS.",
+            ],
+        ),
+        help_section(
+            "2. Busca Local e Busca no YouTube",
+            &[
+                "• No topo, alterne entre 'Local' (pesquisa instantânea por título, canal, #tag e notas) e 'YouTube'.",
+                "• Na busca do YouTube, é possível filtrar por idioma (todas as línguas ou idioma específico), retornar até 20 vídeos e salvar individualmente ou toda a busca em um catálogo.",
+                "• Use '+ Adicionar URL' ou a barra inferior para salvar qualquer link direto do YouTube.",
+            ],
+        ),
+        help_section(
+            "3. Player Integrado, Anotações e Legendas",
+            &[
+                "• Clique em '▶ Assistir' para reproduzir o vídeo dentro do próprio aplicativo (via GStreamer + yt-dlp).",
+                "• Use '⛶ Tela Cheia' para assistir sem barras laterais (pressione Esc para sair).",
+                "• Na coluna direita, faça anotações com '+ Carimbo [MM:SS]' e clique em 'Salvar Notas na Base' (salvas por ID do vídeo).",
+                "• Clique em 'CC Legendas' na barra do player para exibir legendas sincronizadas a partir da transcrição salva.",
+            ],
+        ),
+        help_section(
+            "4. Transcrição e Chat com IA",
+            &[
+                "• Abra '⚙ Configurações → Chaves de IA' para cadastrar, editar ou remover uma ou mais chaves nomeadas (Google Gemini, OpenAI, Groq, OpenRouter ou Ollama).",
+                "• Na aba 'Transcrição' do player, clique em 'Extrair Legenda' (puxa legendas do YouTube com fallback automático para IA) ou 'Transcrever c/ IA'.",
+                "• Logo abaixo das anotações, use o 'CHAT IA' para fazer perguntas sobre o vídeo; o histórico da conversa fica salvo na base para cada vídeo.",
+            ],
+        ),
+        help_section(
+            "5. Download Local e Exportação em JSON",
+            &[
+                "• Clique em '↓' no card do vídeo ou '↓ Baixar' no player para baixar o vídeo localmente escolhendo a qualidade: Baixa (360p), Média (720p) ou Alta (1080p+).",
+                "• Em '⚙ Configurações → Exportar JSON', exporte catálogos, canais, vídeos, tags, notas, transcrições e conversas de IA para um arquivo JSON reutilizável em outros programas (sem incluir suas chaves secretas de IA).",
+            ],
+        ),
+        help_section(
+            "6. Atalhos de Teclado",
+            &[
+                "• Ctrl + F: foca imediatamente na barra de busca.",
+                "• Esc: fecha menus/modais abertos, sai da tela cheia ou volta do player para a biblioteca.",
+            ],
+        ),
+    ]
+    .spacing(SPACE_SM)
+    .width(Length::Fill);
+
+    let scroll_body = scrollable(sections)
+        .height(Length::Fixed(440.0))
+        .width(Length::Fill)
+        .style(theme::subtle_scrollable_style);
+
+    let footer = row![
+        space::horizontal(),
+        button(text("Fechar").size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 16])
+            .style(theme::primary_button_style),
+    ]
+    .width(Length::Fill);
+
+    container(
+        column![
+            header,
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            scroll_body,
+            footer
+        ]
+        .spacing(SPACE_MD)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(660.0))
+    .style(theme::modal_card_style)
+    .into()
+}
+
+fn help_section<'a>(title: &'a str, bullets: &[&'a str]) -> Element<'a, Message> {
+    let mut col = column![text(title).size(TEXT_BODY).color(theme::TEXT_PRIMARY)]
+        .spacing(4)
+        .width(Length::Fill);
+
+    for bullet in bullets {
+        col = col.push(text(*bullet).size(TEXT_META).color(theme::TEXT_SECONDARY));
+    }
+
+    container(col)
+        .padding(SPACE_SM)
+        .width(Length::Fill)
+        .style(theme::inset_panel_style)
         .into()
 }
