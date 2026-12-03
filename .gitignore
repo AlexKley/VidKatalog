@@ -17,3 +17,5 @@ client_secret_*.json
 # OS and editors
 .DS_Store
 Thumbs.db
+
+MANUAL*

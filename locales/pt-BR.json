@@ -144,7 +144,10 @@
 
     "help.section6_title": "6. Atalhos de Teclado",
     "help.section6_item1": "• Ctrl + F: foca imediatamente na barra de busca.",
-    "help.section6_item2": "• Esc: fecha menus/modais abertos, sai da tela cheia ou volta do player para a biblioteca."
+    "help.section6_item2": "• Esc: fecha menus/modais abertos, sai da tela cheia ou volta do player para a biblioteca.",
+
+    "splash.loading": "Carregando biblioteca local...",
+    "splash.ready": "Biblioteca pronta"
   }
 }
 

@@ -1,6 +1,7 @@
 use url::Url;
 
 use crate::error::{CoreError, CoreResult};
+use crate::models::AiProvider;
 
 const VIDEO_ID_LEN: usize = 11;
 
@@ -87,7 +88,7 @@ pub fn is_allowed_thumbnail_host(host: &str) -> bool {
         "i.ytimg.com" | "img.youtube.com" | "yt3.ggpht.com" | "yt3.googleusercontent.com"
     ) || lower.ends_with(".ytimg.com")
         || lower.ends_with(".ggpht.com")
-        || lower.ends_with(".googleusercontent.com")
+        || (lower.starts_with("yt") && lower.ends_with(".googleusercontent.com"))
 }
 
 pub fn validate_thumbnail_url(raw: &str) -> CoreResult<Url> {
@@ -117,6 +118,12 @@ pub fn validate_ai_base_url(raw: &str) -> CoreResult<Url> {
             message: "URL base da API de IA não pode conter credenciais embutidas".to_string(),
         });
     }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "URL base da API de IA não pode conter query string ou fragmento".to_string(),
+        });
+    }
     let Some(host) = parsed.host_str() else {
         return Err(CoreError::AiError {
             provider: "config".to_string(),
@@ -143,6 +150,8 @@ pub fn validate_ai_model_name(raw: &str) -> CoreResult<&str> {
     if trimmed.is_empty()
         || trimmed.len() > 128
         || trimmed.contains("..")
+        || trimmed.starts_with('/')
+        || trimmed.ends_with('/')
         || !trimmed
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
@@ -153,6 +162,17 @@ pub fn validate_ai_model_name(raw: &str) -> CoreResult<&str> {
         });
     }
     Ok(trimmed)
+}
+
+pub fn validate_ai_model_for_provider(raw: &str, provider: AiProvider) -> CoreResult<&str> {
+    let model = validate_ai_model_name(raw)?;
+    if provider == AiProvider::Gemini && model.contains('/') {
+        return Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "nome do modelo Gemini não pode conter '/'".to_string(),
+        });
+    }
+    Ok(model)
 }
 
 fn is_youtube_host(host: &str) -> bool {

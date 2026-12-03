@@ -15,7 +15,7 @@ echo "==> Packaging VidKatalog v${VERSION} (${ARCH} AppImage)"
 
 if [[ "${SKIP_CARGO_BUILD:-0}" != "1" ]]; then
   echo "==> Building release binary (yt-gui)..."
-  cargo build --release -p yt-gui -j 4
+  cargo build --release --locked -p yt-gui -j 4
 fi
 
 BIN_PATH="$ROOT_DIR/target/release/yt-gui"
@@ -66,6 +66,10 @@ exec "${HERE}/usr/bin/yt-gui" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
+APPIMAGETOOL_TAG="${APPIMAGETOOL_TAG:-continuous}"
+APPIMAGE_RUNTIME_TAG="${APPIMAGE_RUNTIME_TAG:-continuous}"
+REQUIRE_CHECKSUMS="${REQUIRE_CHECKSUMS:-0}"
+
 APPIMAGETOOL="${APPIMAGETOOL:-}"
 if [[ -z "$APPIMAGETOOL" ]]; then
   if command -v appimagetool >/dev/null 2>&1; then
@@ -73,9 +77,13 @@ if [[ -z "$APPIMAGETOOL" ]]; then
   else
     APPIMAGETOOL="$BUILD_DIR/appimagetool-${ARCH}.AppImage"
     if [[ ! -x "$APPIMAGETOOL" ]]; then
-      echo "==> Downloading appimagetool (${ARCH})..."
+      if [[ "$REQUIRE_CHECKSUMS" == "1" && -z "${APPIMAGETOOL_SHA256:-}" ]]; then
+        echo "ERROR: APPIMAGETOOL_SHA256 is required when REQUIRE_CHECKSUMS=1" >&2
+        exit 1
+      fi
+      echo "==> Downloading appimagetool (${ARCH}, tag=${APPIMAGETOOL_TAG})..."
       curl -fSL \
-        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage" \
+        "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_TAG}/appimagetool-${ARCH}.AppImage" \
         -o "$APPIMAGETOOL"
       if [[ -n "${APPIMAGETOOL_SHA256:-}" ]]; then
         echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
@@ -89,13 +97,19 @@ fi
 
 RUNTIME_FILE="${APPIMAGE_RUNTIME_FILE:-$BUILD_DIR/runtime-${ARCH}}"
 if [[ ! -f "$RUNTIME_FILE" ]]; then
-  echo "==> Downloading AppImage type2 runtime (${ARCH})..."
+  if [[ "$REQUIRE_CHECKSUMS" == "1" && -z "${APPIMAGE_RUNTIME_SHA256:-}" ]]; then
+    echo "ERROR: APPIMAGE_RUNTIME_SHA256 is required when REQUIRE_CHECKSUMS=1" >&2
+    exit 1
+  fi
+  echo "==> Downloading AppImage type2 runtime (${ARCH}, tag=${APPIMAGE_RUNTIME_TAG})..."
   curl -fSL \
-    "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${ARCH}" \
+    "https://github.com/AppImage/type2-runtime/releases/download/${APPIMAGE_RUNTIME_TAG}/runtime-${ARCH}" \
     -o "$RUNTIME_FILE"
   if [[ -n "${APPIMAGE_RUNTIME_SHA256:-}" ]]; then
     echo "${APPIMAGE_RUNTIME_SHA256}  ${RUNTIME_FILE}" | sha256sum -c -
   fi
+elif [[ -n "${APPIMAGE_RUNTIME_SHA256:-}" ]]; then
+  echo "${APPIMAGE_RUNTIME_SHA256}  ${RUNTIME_FILE}" | sha256sum -c -
 fi
 
 echo "==> Generating $OUT_APPIMAGE ..."

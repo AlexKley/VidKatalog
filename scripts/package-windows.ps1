@@ -16,7 +16,7 @@ $OutExe = Join-Path $DistDir "VidKatalog-$Version-windows-x86_64.exe"
 $OutZip = Join-Path $DistDir "VidKatalog-$Version-windows-x86_64.zip"
 
 Write-Host "==> Building VidKatalog v$Version for Windows (x86_64)..."
-cargo build --release -p yt-gui
+cargo build --release --locked -p yt-gui
 
 $BuiltExe = Join-Path $RootDir "target\release\yt-gui.exe"
 if (-not (Test-Path $BuiltExe)) {

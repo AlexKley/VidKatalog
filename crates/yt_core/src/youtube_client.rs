@@ -143,6 +143,7 @@ impl YouTubeClient {
 
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -428,17 +429,23 @@ async fn search_via_yt_dlp(query: &str, max_results: u8) -> CoreResult<Vec<YouTu
     let search_target = format!("ytsearch{limit}:{query}");
     let binary = resolve_yt_dlp_binary();
 
-    let output = Command::new(&binary)
-        .args([
-            "--flat-playlist",
-            "--dump-single-json",
-            "--no-warnings",
-            "--no-playlist",
-            "--",
-            &search_target,
-        ])
-        .output()
+    let mut cmd = Command::new(&binary);
+    cmd.kill_on_drop(true).args([
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--no-playlist",
+        "--",
+        &search_target,
+    ]);
+
+    let output = tokio::time::timeout(Duration::from_secs(45), cmd.output())
         .await
+        .map_err(|_| {
+            CoreError::StreamResolutionFailed(
+                "tempo esgotado na busca do YouTube via yt-dlp".to_string(),
+            )
+        })?
         .map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 CoreError::YtDlpNotFound

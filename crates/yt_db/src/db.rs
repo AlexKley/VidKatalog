@@ -34,7 +34,14 @@ impl Database {
             .connect_with(options)
             .await?;
 
-        Self::from_pool(pool).await
+        let db = Self::from_pool(pool).await?;
+
+        #[cfg(unix)]
+        if let Some(file_path) = extract_sqlite_file_path(trimmed) {
+            restrict_sqlite_file_permissions(&file_path);
+        }
+
+        Ok(db)
     }
 
     pub async fn connect_file(path: impl AsRef<Path>) -> DbResult<Self> {
@@ -142,13 +149,35 @@ impl Database {
 }
 
 #[cfg(unix)]
+fn extract_sqlite_file_path(database_url: &str) -> Option<std::path::PathBuf> {
+    let raw = database_url
+        .strip_prefix("sqlite://")
+        .or_else(|| database_url.strip_prefix("sqlite:"))
+        .unwrap_or(database_url);
+    let path_part = raw.split('?').next()?.trim();
+    if path_part.is_empty() || path_part == ":memory:" {
+        return None;
+    }
+    Some(std::path::PathBuf::from(path_part))
+}
+
+#[cfg(unix)]
 fn restrict_sqlite_file_permissions(path: &Path) {
+    use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && parent != std::env::temp_dir() && parent.is_dir() {
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
     let perms = std::fs::Permissions::from_mode(0o600);
     let _ = std::fs::set_permissions(path, perms.clone());
-    let base = path.display();
     for suffix in ["-wal", "-shm"] {
-        let sidecar = std::path::PathBuf::from(format!("{base}{suffix}"));
+        let mut sidecar_os = OsString::from(path.as_os_str());
+        sidecar_os.push(suffix);
+        let sidecar = std::path::PathBuf::from(sidecar_os);
         if sidecar.exists() {
             let _ = std::fs::set_permissions(&sidecar, perms.clone());
         }

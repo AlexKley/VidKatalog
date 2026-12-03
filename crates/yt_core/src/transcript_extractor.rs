@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::process::Command;
 
@@ -9,6 +9,36 @@ use crate::stream_resolver::resolve_yt_dlp_binary;
 use crate::youtube_url::{canonical_video_url, is_valid_video_id};
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+const SUBTITLE_CMD_TIMEOUT_SECS: u64 = 60;
+const AUDIO_DOWNLOAD_TIMEOUT_SECS: u64 = 300;
+const FFMPEG_COMPRESS_TIMEOUT_SECS: u64 = 180;
+const MAX_VTT_BYTES: u64 = 16 * 1024 * 1024;
+
+struct TempDirGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn path(&self) -> &Path {
+        self.path.as_deref().unwrap_or_else(|| Path::new(""))
+    }
+
+    fn defuse(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.path.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedSubtitles {
@@ -163,7 +193,8 @@ pub async fn extract_youtube_subtitles(
     }
 
     let safe_url = canonical_video_url(video_id)?;
-    let temp_dir = create_temp_work_dir("subs", video_id).await?;
+    let temp_guard = TempDirGuard::new(create_temp_work_dir("subs", video_id).await?);
+    let temp_dir = temp_guard.path();
     let output_template = temp_dir.join("%(id)s.%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
     let url = safe_url.as_str();
@@ -225,25 +256,24 @@ pub async fn extract_youtube_subtitles(
     let mut last_stderr_error: Option<String> = None;
 
     for args in passes {
-        let output = Command::new(&binary)
-            .args(&args)
-            .output()
-            .await
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    CoreError::YtDlpNotFound
-                } else {
-                    CoreError::Io(err)
-                }
-            });
+        let mut cmd = Command::new(&binary);
+        cmd.kill_on_drop(true).args(&args);
 
-        let output = match output {
-            Ok(out) => out,
-            Err(err) => {
-                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-                return Err(err);
-            }
-        };
+        let output =
+            tokio::time::timeout(Duration::from_secs(SUBTITLE_CMD_TIMEOUT_SECS), cmd.output())
+                .await
+                .map_err(|_| {
+                    CoreError::TranscriptUnavailable(
+                        "tempo esgotado ao baixar legendas via yt-dlp".to_string(),
+                    )
+                })?
+                .map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        CoreError::YtDlpNotFound
+                    } else {
+                        CoreError::Io(err)
+                    }
+                })?;
 
         let stderr = String::from_utf8_lossy(&output.stderr);
         if stderr.contains("429") || stderr.contains("Too Many Requests") {
@@ -253,10 +283,14 @@ pub async fn extract_youtube_subtitles(
             last_stderr_error = Some(err_line);
         }
 
-        if let Some((path, lang)) = find_best_vtt_file(&temp_dir).await {
-            let read_res = tokio::fs::read_to_string(&path).await;
-            let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-            let raw = read_res?;
+        if let Some((path, lang)) = find_best_vtt_file(temp_dir).await {
+            let meta = tokio::fs::metadata(&path).await?;
+            if meta.len() > MAX_VTT_BYTES {
+                return Err(CoreError::TranscriptUnavailable(
+                    "arquivo de legenda excedeu o tamanho máximo permitido".to_string(),
+                ));
+            }
+            let raw = tokio::fs::read_to_string(&path).await?;
             let cleaned = parse_vtt_to_transcript(&raw);
             if !cleaned.is_empty() {
                 return Ok(Some(ExtractedSubtitles {
@@ -268,7 +302,7 @@ pub async fn extract_youtube_subtitles(
         }
     }
 
-    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+    drop(temp_guard);
 
     if saw_rate_limit {
         return Err(CoreError::TranscriptUnavailable(
@@ -294,7 +328,8 @@ pub async fn download_audio_for_transcription(
     }
 
     let safe_url = canonical_video_url(video_id)?;
-    let temp_dir = create_temp_work_dir("audio", video_id).await?;
+    let temp_guard = TempDirGuard::new(create_temp_work_dir("audio", video_id).await?);
+    let temp_dir = temp_guard.path();
     let output_template = temp_dir.join("%(id)s.%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
     let url = safe_url.as_str();
@@ -328,23 +363,33 @@ pub async fn download_audio_for_transcription(
     let mut last_error = String::new();
 
     for args in attempts {
-        let output = Command::new(&binary)
-            .args(&args)
-            .output()
-            .await
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    CoreError::YtDlpNotFound
-                } else {
-                    CoreError::Io(err)
-                }
-            })?;
+        let mut cmd = Command::new(&binary);
+        cmd.kill_on_drop(true).args(&args);
+
+        let output = tokio::time::timeout(
+            Duration::from_secs(AUDIO_DOWNLOAD_TIMEOUT_SECS),
+            cmd.output(),
+        )
+        .await
+        .map_err(|_| {
+            CoreError::StreamResolutionFailed(
+                "tempo esgotado ao baixar áudio para transcrição".to_string(),
+            )
+        })?
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CoreError::YtDlpNotFound
+            } else {
+                CoreError::Io(err)
+            }
+        })?;
 
         if output.status.success() {
-            let mut entries = tokio::fs::read_dir(&temp_dir).await?;
+            let mut entries = tokio::fs::read_dir(temp_dir).await?;
             while let Some(entry) = entries.next_entry().await? {
                 let path = entry.path();
                 if entry.file_type().await?.is_file() {
+                    temp_guard.defuse();
                     return Ok(path);
                 }
             }
@@ -356,7 +401,7 @@ pub async fn download_audio_for_transcription(
         }
     }
 
-    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+    drop(temp_guard);
     Err(CoreError::StreamResolutionFailed(
         if last_error.is_empty() {
             "nenhum arquivo de áudio foi baixado pelo yt-dlp".to_string()
@@ -370,29 +415,40 @@ pub async fn download_audio_for_transcription(
 /// (`16 kHz`, `24 kbps`, ~10 MB/hour) using `ffmpeg` if available on the host.
 /// Returns `Some(new_path)` on success, or `None` if `ffmpeg` is unavailable or fails.
 pub async fn compress_audio_for_speech(input_path: &Path) -> Option<PathBuf> {
-    let parent = input_path.parent()?;
-    let stem = input_path.file_stem()?.to_str()?;
+    let canonical_input = std::fs::canonicalize(input_path).ok()?;
+    if !canonical_input.is_file() {
+        return None;
+    }
+    let parent = canonical_input.parent()?;
+    let stem = canonical_input.file_stem()?.to_str()?;
     let output_path = parent.join(format!("{stem}_speech.mp3"));
 
-    let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-i",
-            input_path.to_string_lossy().as_ref(),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-b:a",
-            "24k",
-            output_path.to_string_lossy().as_ref(),
-        ])
-        .status()
-        .await
-        .ok()?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.kill_on_drop(true).args([
+        "-y",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        canonical_input.to_string_lossy().as_ref(),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-b:a",
+        "24k",
+        output_path.to_string_lossy().as_ref(),
+    ]);
+
+    let status = tokio::time::timeout(
+        Duration::from_secs(FFMPEG_COMPRESS_TIMEOUT_SECS),
+        cmd.status(),
+    )
+    .await
+    .ok()?
+    .ok()?;
 
     if status.success() && output_path.is_file() {
         Some(output_path)

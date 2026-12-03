@@ -30,6 +30,14 @@ fn logo_en_handle() -> image::Handle {
         .clone()
 }
 
+pub fn brand_logo_handle(locale_code: &str) -> image::Handle {
+    if use_pt_logo(locale_code) {
+        logo_pt_handle()
+    } else {
+        logo_en_handle()
+    }
+}
+
 pub struct HeaderProps<'a> {
     pub i18n: &'a I18n,
     pub search_mode: SearchMode,
@@ -42,11 +50,7 @@ pub struct HeaderProps<'a> {
 
 pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     let i18n = props.i18n;
-    let logo_handle = if use_pt_logo(i18n.active_code()) {
-        logo_pt_handle()
-    } else {
-        logo_en_handle()
-    };
+    let logo_handle = brand_logo_handle(i18n.active_code());
 
     let brand = container(
         image(logo_handle)

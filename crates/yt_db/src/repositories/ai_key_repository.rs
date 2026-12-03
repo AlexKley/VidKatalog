@@ -2,7 +2,8 @@ use std::fmt;
 
 use sqlx::SqlitePool;
 use yt_core::{
-    validate_ai_base_url, validate_ai_model_name, AiApiKey, AiProvider, NewAiApiKey, UpdateAiApiKey,
+    validate_ai_base_url, validate_ai_model_for_provider, AiApiKey, AiProvider, NewAiApiKey,
+    UpdateAiApiKey,
 };
 
 use crate::error::{DbError, DbResult};
@@ -84,7 +85,8 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| input.provider.default_chat_model())
             .to_string();
-        validate_ai_model_name(&model).map_err(|err| DbError::InvalidInput(err.to_string()))?;
+        validate_ai_model_for_provider(&model, input.provider)
+            .map_err(|err| DbError::InvalidInput(err.to_string()))?;
 
         let transcription_model = match input
             .transcription_model
@@ -93,7 +95,7 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
         {
             Some(raw) => {
-                validate_ai_model_name(raw)
+                validate_ai_model_for_provider(raw, input.provider)
                     .map_err(|err| DbError::InvalidInput(err.to_string()))?;
                 Some(raw.to_string())
             }
@@ -159,6 +161,7 @@ impl AiKeyRepository {
             ));
         }
 
+        let mut tx = self.pool.begin().await?;
         let existing = sqlx::query_as::<_, AiApiKeyRow>(
             r#"
             SELECT
@@ -169,7 +172,7 @@ impl AiKeyRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| DbError::NotFound {
             entity: "ai_api_key",
@@ -191,7 +194,8 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| input.provider.default_chat_model())
             .to_string();
-        validate_ai_model_name(&model).map_err(|err| DbError::InvalidInput(err.to_string()))?;
+        validate_ai_model_for_provider(&model, input.provider)
+            .map_err(|err| DbError::InvalidInput(err.to_string()))?;
 
         let transcription_model = match input
             .transcription_model
@@ -200,7 +204,7 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
         {
             Some(raw) => {
-                validate_ai_model_name(raw)
+                validate_ai_model_for_provider(raw, input.provider)
                     .map_err(|err| DbError::InvalidInput(err.to_string()))?;
                 Some(raw.to_string())
             }
@@ -242,9 +246,10 @@ impl AiKeyRepository {
         .bind(transcription_model)
         .bind(base_url)
         .bind(id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
+        tx.commit().await?;
         Ok(updated.into())
     }
 
