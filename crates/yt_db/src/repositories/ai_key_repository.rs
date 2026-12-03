@@ -1,9 +1,13 @@
+use std::fmt;
+
 use sqlx::SqlitePool;
-use yt_core::{AiApiKey, AiProvider, NewAiApiKey, UpdateAiApiKey};
+use yt_core::{
+    validate_ai_base_url, validate_ai_model_name, AiApiKey, AiProvider, NewAiApiKey, UpdateAiApiKey,
+};
 
 use crate::error::{DbError, DbResult};
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(sqlx::FromRow)]
 struct AiApiKeyRow {
     id: i64,
     name: String,
@@ -14,6 +18,22 @@ struct AiApiKeyRow {
     base_url: Option<String>,
     is_default: bool,
     created_at: Option<String>,
+}
+
+impl fmt::Debug for AiApiKeyRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AiApiKeyRow")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("provider", &self.provider)
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .field("transcription_model", &self.transcription_model)
+            .field("base_url", &self.base_url)
+            .field("is_default", &self.is_default)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 impl From<AiApiKeyRow> for AiApiKey {
@@ -64,20 +84,34 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| input.provider.default_chat_model())
             .to_string();
+        validate_ai_model_name(&model).map_err(|err| DbError::InvalidInput(err.to_string()))?;
 
-        let transcription_model = input
+        let transcription_model = match input
             .transcription_model
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        {
+            Some(raw) => {
+                validate_ai_model_name(raw)
+                    .map_err(|err| DbError::InvalidInput(err.to_string()))?;
+                Some(raw.to_string())
+            }
+            None => None,
+        };
 
-        let base_url = input
+        let base_url = match input
             .base_url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(|url| url.trim_end_matches('/').to_string());
+        {
+            Some(raw) => {
+                validate_ai_base_url(raw).map_err(|err| DbError::InvalidInput(err.to_string()))?;
+                Some(raw.trim_end_matches('/').to_string())
+            }
+            None => None,
+        };
 
         let mut tx = self.pool.begin().await?;
 
@@ -157,20 +191,34 @@ impl AiKeyRepository {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| input.provider.default_chat_model())
             .to_string();
+        validate_ai_model_name(&model).map_err(|err| DbError::InvalidInput(err.to_string()))?;
 
-        let transcription_model = input
+        let transcription_model = match input
             .transcription_model
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        {
+            Some(raw) => {
+                validate_ai_model_name(raw)
+                    .map_err(|err| DbError::InvalidInput(err.to_string()))?;
+                Some(raw.to_string())
+            }
+            None => None,
+        };
 
-        let base_url = input
+        let base_url = match input
             .base_url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(|url| url.trim_end_matches('/').to_string());
+        {
+            Some(raw) => {
+                validate_ai_base_url(raw).map_err(|err| DbError::InvalidInput(err.to_string()))?;
+                Some(raw.trim_end_matches('/').to_string())
+            }
+            None => None,
+        };
 
         let updated = sqlx::query_as::<_, AiApiKeyRow>(
             r#"

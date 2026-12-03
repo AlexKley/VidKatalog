@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use sqlx::SqlitePool;
-use yt_core::{normalize_tag, NewVideo, UpdateVideo, Video, VideoFilter};
+use yt_core::{
+    is_allowed_youtube_url, normalize_tag, validate_thumbnail_url, NewVideo, UpdateVideo, Video,
+    VideoFilter,
+};
 
 use crate::error::{DbError, DbResult};
 
@@ -50,10 +53,21 @@ impl VideoRepository {
     }
 
     pub async fn create(&self, input: NewVideo) -> DbResult<Video> {
-        let id = require_non_empty(&input.id, "video id")?;
-        let url = require_non_empty(&input.url, "video url")?;
+        let id = validate_safe_video_id(&input.id)?;
+        let url = validate_youtube_url(&input.url)?;
         let title = require_non_empty(&input.title, "video title")?;
         let channel_title = require_non_empty(&input.channel_title, "channel title")?;
+        let thumbnail_url = match input.thumbnail_url {
+            Some(ref raw) if !raw.trim().is_empty() => {
+                validate_thumbnail_url(raw).map_err(|_| {
+                    DbError::InvalidInput(
+                        "thumbnail_url must be a trusted YouTube HTTPS URL".to_string(),
+                    )
+                })?;
+                Some(raw.trim().to_string())
+            }
+            _ => None,
+        };
 
         let row = sqlx::query_as::<_, VideoRow>(
             r#"
@@ -71,7 +85,7 @@ impl VideoRepository {
         .bind(url)
         .bind(title)
         .bind(channel_title)
-        .bind(input.thumbnail_url)
+        .bind(thumbnail_url)
         .bind(input.local_thumb_path)
         .bind(input.duration)
         .bind(input.is_favorite)
@@ -271,7 +285,18 @@ impl VideoRepository {
             Some(ref value) => require_non_empty(value, "channel title")?.to_string(),
             None => existing.channel_title,
         };
-        let thumbnail_url = input.thumbnail_url.unwrap_or(existing.thumbnail_url);
+        let thumbnail_url = match input.thumbnail_url {
+            Some(Some(ref raw)) if !raw.trim().is_empty() => {
+                validate_thumbnail_url(raw).map_err(|_| {
+                    DbError::InvalidInput(
+                        "thumbnail_url must be a trusted YouTube HTTPS URL".to_string(),
+                    )
+                })?;
+                Some(raw.trim().to_string())
+            }
+            Some(_) => None,
+            None => existing.thumbnail_url,
+        };
         let local_thumb_path = input.local_thumb_path.unwrap_or(existing.local_thumb_path);
         let duration = input.duration.unwrap_or(existing.duration);
         let is_favorite = input.is_favorite.unwrap_or(existing.is_favorite);
@@ -583,6 +608,30 @@ fn require_non_empty<'a>(value: &'a str, field_name: &str) -> DbResult<&'a str> 
         return Err(DbError::InvalidInput(format!(
             "{field_name} cannot be empty"
         )));
+    }
+    Ok(trimmed)
+}
+
+fn validate_safe_video_id(raw: &str) -> DbResult<&str> {
+    let trimmed = require_non_empty(raw, "video id")?;
+    if trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err(DbError::InvalidInput(
+            "video id contains invalid characters".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn validate_youtube_url(raw: &str) -> DbResult<&str> {
+    let trimmed = require_non_empty(raw, "video url")?;
+    if !is_allowed_youtube_url(trimmed) {
+        return Err(DbError::InvalidInput(
+            "video url must be a valid HTTP/HTTPS YouTube URL".to_string(),
+        ));
     }
     Ok(trimmed)
 }

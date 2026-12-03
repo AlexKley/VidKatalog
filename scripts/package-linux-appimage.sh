@@ -61,7 +61,7 @@ cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${0}")")"
-export PATH="${HOME}/.local/bin:${HERE}/usr/bin:${PATH}"
+export PATH="${HERE}/usr/bin:${HOME}/.local/bin:${PATH}"
 exec "${HERE}/usr/bin/yt-gui" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
@@ -77,6 +77,9 @@ if [[ -z "$APPIMAGETOOL" ]]; then
       curl -fSL \
         "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage" \
         -o "$APPIMAGETOOL"
+      if [[ -n "${APPIMAGETOOL_SHA256:-}" ]]; then
+        echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
+      fi
       chmod +x "$APPIMAGETOOL"
     fi
     # Bypass binfmt_misc AppImageLauncher interception on temporary appimagetool binary
@@ -90,6 +93,9 @@ if [[ ! -f "$RUNTIME_FILE" ]]; then
   curl -fSL \
     "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${ARCH}" \
     -o "$RUNTIME_FILE"
+  if [[ -n "${APPIMAGE_RUNTIME_SHA256:-}" ]]; then
+    echo "${APPIMAGE_RUNTIME_SHA256}  ${RUNTIME_FILE}" | sha256sum -c -
+  fi
 fi
 
 echo "==> Generating $OUT_APPIMAGE ..."

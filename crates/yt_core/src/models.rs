@@ -289,7 +289,7 @@ impl fmt::Display for AiProvider {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiApiKey {
     pub id: i64,
     pub name: String,
@@ -300,6 +300,22 @@ pub struct AiApiKey {
     pub base_url: Option<String>,
     pub is_default: bool,
     pub created_at: String,
+}
+
+impl fmt::Debug for AiApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AiApiKey")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("provider", &self.provider)
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .field("transcription_model", &self.transcription_model)
+            .field("base_url", &self.base_url)
+            .field("is_default", &self.is_default)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 impl AiApiKey {
@@ -333,7 +349,7 @@ impl AiApiKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewAiApiKey {
     pub name: String,
     pub provider: AiProvider,
@@ -342,6 +358,20 @@ pub struct NewAiApiKey {
     pub transcription_model: Option<String>,
     pub base_url: Option<String>,
     pub is_default: bool,
+}
+
+impl fmt::Debug for NewAiApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewAiApiKey")
+            .field("name", &self.name)
+            .field("provider", &self.provider)
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .field("transcription_model", &self.transcription_model)
+            .field("base_url", &self.base_url)
+            .field("is_default", &self.is_default)
+            .finish()
+    }
 }
 
 impl NewAiApiKey {
@@ -358,7 +388,7 @@ impl NewAiApiKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAiApiKey {
     pub name: String,
     pub provider: AiProvider,
@@ -367,6 +397,19 @@ pub struct UpdateAiApiKey {
     pub model: Option<String>,
     pub transcription_model: Option<String>,
     pub base_url: Option<String>,
+}
+
+impl fmt::Debug for UpdateAiApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateAiApiKey")
+            .field("name", &self.name)
+            .field("provider", &self.provider)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("model", &self.model)
+            .field("transcription_model", &self.transcription_model)
+            .field("base_url", &self.base_url)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

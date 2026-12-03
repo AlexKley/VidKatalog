@@ -6,8 +6,9 @@ use std::time::Duration;
 use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
 use yt_core::{
-    active_subtitle_at, default_downloads_dir, download_audio_for_transcription,
-    download_video_locally, ensure_user_locales_dir_with_template, extract_youtube_subtitles,
+    active_subtitle_at, canonical_video_url, default_downloads_dir,
+    download_audio_for_transcription, download_video_locally,
+    ensure_user_locales_dir_with_template, extract_video_id, extract_youtube_subtitles,
     load_saved_youtube_api_key, parse_tags_input, parse_transcript_cues, resolve_stream_url,
     save_youtube_api_key, user_locales_dir, AiApiKey, AiClient, AiProvider, Channel, ChatMessage,
     ChatRole, DownloadQuality, Folder, I18n, NewAiApiKey, NewChannel, NewChatMessage, NewFolder,
@@ -1083,15 +1084,21 @@ impl App {
                 self.set_error(format!("Erro no download do vídeo: {err}"));
                 Task::none()
             }
-            Message::OpenLocalPath(path) => Task::perform(
-                async move {
-                    tokio::task::spawn_blocking(move || open::that_detached(&path))
-                        .await
-                        .map_err(|err| err.to_string())?
-                        .map_err(|err| err.to_string())
-                },
-                Message::ExternalOpenFinished,
-            ),
+            Message::OpenLocalPath(path) => match validate_local_open_path(&path) {
+                Ok(safe_path) => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || open::that_detached(&safe_path))
+                            .await
+                            .map_err(|err| err.to_string())?
+                            .map_err(|err| err.to_string())
+                    },
+                    Message::ExternalOpenFinished,
+                ),
+                Err(err) => {
+                    self.set_error(format!("Caminho local bloqueado por segurança: {err}"));
+                    Task::none()
+                }
+            },
             Message::ExportLibraryJson => {
                 self.settings_menu_open = false;
                 if self.is_exporting_json {
@@ -2083,15 +2090,21 @@ impl App {
                 clipboard::write(url)
             }
 
-            Message::OpenInBrowser(url) => Task::perform(
-                async move {
-                    tokio::task::spawn_blocking(move || open::that_detached(&url))
-                        .await
-                        .map_err(|err| err.to_string())?
-                        .map_err(|err| err.to_string())
-                },
-                Message::ExternalOpenFinished,
-            ),
+            Message::OpenInBrowser(url) => match validate_external_youtube_url(&url) {
+                Ok(safe_url) => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || open::that_detached(&safe_url))
+                            .await
+                            .map_err(|err| err.to_string())?
+                            .map_err(|err| err.to_string())
+                    },
+                    Message::ExternalOpenFinished,
+                ),
+                Err(err) => {
+                    self.set_error(format!("URL bloqueada por segurança: {err}"));
+                    Task::none()
+                }
+            },
             Message::ExternalOpenFinished(Ok(())) => Task::none(),
             Message::ExternalOpenFinished(Err(err)) => {
                 self.set_error(format!("Não foi possível abrir o navegador: {err}"));
@@ -2392,7 +2405,7 @@ impl App {
             Some(ActiveModal::YouTubeApiKey { key_input }) => {
                 let modal = modals::youtube_api_key_modal(modals::YouTubeApiKeyModalProps {
                     key_input,
-                    has_saved_key: load_saved_youtube_api_key().is_some(),
+                    has_saved_key: self.has_youtube_api_key,
                 });
                 modals::modal_overlay(base, modal)
             }
@@ -2621,6 +2634,38 @@ impl App {
     }
 }
 
+fn validate_external_youtube_url(raw: &str) -> Result<String, String> {
+    let video_id = extract_video_id(raw).map_err(|err| err.to_string())?;
+    canonical_video_url(&video_id).map_err(|err| err.to_string())
+}
+
+fn validate_local_open_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains("://") {
+        return Err("caminho inválido ou esquema URI não permitido".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    let canonical = std::fs::canonicalize(&path)
+        .map_err(|_| "o caminho especificado não existe localmente".to_string())?;
+    if canonical.is_dir() {
+        return Ok(canonical);
+    }
+    if canonical.is_file() {
+        let ext = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        if matches!(
+            ext.as_deref(),
+            Some("mp4" | "mkv" | "webm" | "m4a" | "mp3" | "mov" | "avi")
+        ) {
+            return Ok(canonical);
+        }
+        return Err("apenas pastas ou arquivos de mídia suportados podem ser abertos".to_string());
+    }
+    Err("tipo de arquivo não suportado para abertura externa".to_string())
+}
+
 fn set_window_mode(mode: window::Mode) -> Task<Message> {
     window::latest().then(move |id| match id {
         Some(id) => window::set_mode(id, mode),
@@ -2651,6 +2696,11 @@ async fn migrate_legacy_data_between(
             let src = legacy_dir.join(name);
             let dst = new_dir.join(name);
             if src.is_file() && !dst.exists() && tokio::fs::copy(&src, &dst).await.is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600));
+                }
                 migrated = true;
             }
         }
@@ -2660,6 +2710,11 @@ async fn migrate_legacy_data_between(
         let src = legacy_dir.join(name);
         let dst = new_dir.join(name);
         if src.is_file() && !dst.exists() && tokio::fs::copy(&src, &dst).await.is_ok() {
+            #[cfg(unix)]
+            if name == "youtube_api_key.txt" {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600));
+            }
             migrated = true;
         }
     }
@@ -3773,5 +3828,44 @@ mod tests {
         );
 
         let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[test]
+    fn sec02_external_open_validators_block_dangerous_urls_and_paths() {
+        assert_eq!(
+            validate_external_youtube_url("https://youtu.be/dQw4w9WgXcQ?t=10").unwrap(),
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        );
+        for dangerous_url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "--exec=id",
+            "/bin/sh",
+            "https://evil.example/watch?v=dQw4w9WgXcQ",
+        ] {
+            assert!(
+                validate_external_youtube_url(dangerous_url).is_err(),
+                "must reject external URL: {dangerous_url}"
+            );
+        }
+
+        // OpenLocalPath rejects URI schemes, null bytes, non-existent paths, and scripts/executables.
+        assert!(validate_local_open_path("file:///etc/passwd").is_err());
+        assert!(validate_local_open_path("https://example.com").is_err());
+        assert!(validate_local_open_path("/tmp/nope\0bad").is_err());
+
+        let tmp = std::env::temp_dir().join(format!("vidkatalog_sec02_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let script = tmp.join("payload.sh");
+        let video = tmp.join("lesson.mp4");
+        std::fs::write(&script, b"#!/bin/sh\n").unwrap();
+        std::fs::write(&video, b"mp4").unwrap();
+
+        assert!(validate_local_open_path(tmp.to_str().unwrap()).is_ok());
+        assert!(validate_local_open_path(video.to_str().unwrap()).is_ok());
+        assert!(validate_local_open_path(script.to_str().unwrap()).is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

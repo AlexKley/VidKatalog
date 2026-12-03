@@ -5,7 +5,7 @@ use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
 use crate::stream_resolver::resolve_yt_dlp_binary;
-use crate::youtube_url::is_valid_video_id;
+use crate::youtube_url::{canonical_video_url, is_valid_video_id};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadQuality {
@@ -69,7 +69,7 @@ pub fn default_downloads_dir() -> PathBuf {
 }
 
 pub async fn download_video_locally(
-    video_url: &str,
+    _video_url: &str,
     video_id: &str,
     quality: DownloadQuality,
     destination_dir: &Path,
@@ -78,11 +78,12 @@ pub async fn download_video_locally(
         return Err(CoreError::InvalidVideoId(video_id.to_string()));
     }
 
+    let safe_url = canonical_video_url(video_id)?;
     tokio::fs::create_dir_all(destination_dir).await?;
 
     let output_template = destination_dir.join("%(title).80s [%(id)s].%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
-    let url = video_url.trim();
+    let url = safe_url.as_str();
     let format = quality.format_selector();
     let binary = resolve_yt_dlp_binary();
 
@@ -98,6 +99,7 @@ pub async fn download_video_locally(
             "after_move:filepath",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
         vec![
@@ -113,6 +115,7 @@ pub async fn download_video_locally(
             "after_move:filepath",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
     ];
