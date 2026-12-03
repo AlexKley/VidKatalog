@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=BeyondYouTube
-Comment=Organizador local e player integrado para vídeos do YouTube
+Name=VidKatalog
+Comment=Local video library organizer and integrated player
 Exec=yt-gui
-Icon=beyond-youtube
+Icon=vidkatalog
 Terminal=false
 Categories=AudioVideo;Video;Player;
 StartupWMClass=yt-gui

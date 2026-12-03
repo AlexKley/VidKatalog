@@ -11,11 +11,11 @@ if ($CargoToml -match 'version\s*=\s*"([^"]+)"') {
 }
 
 $DistDir = Join-Path $RootDir "dist"
-$BundleDir = Join-Path $RootDir "target\windows-bundle\BeyondYouTube-$Version-windows-x86_64"
-$OutExe = Join-Path $DistDir "BeyondYouTube-$Version-windows-x86_64.exe"
-$OutZip = Join-Path $DistDir "BeyondYouTube-$Version-windows-x86_64.zip"
+$BundleDir = Join-Path $RootDir "target\windows-bundle\VidKatalog-$Version-windows-x86_64"
+$OutExe = Join-Path $DistDir "VidKatalog-$Version-windows-x86_64.exe"
+$OutZip = Join-Path $DistDir "VidKatalog-$Version-windows-x86_64.zip"
 
-Write-Host "==> Building BeyondYouTube v$Version for Windows (x86_64)..."
+Write-Host "==> Building VidKatalog v$Version for Windows (x86_64)..."
 cargo build --release -p yt-gui
 
 $BuiltExe = Join-Path $RootDir "target\release\yt-gui.exe"
@@ -28,8 +28,9 @@ if (Test-Path $BundleDir) { Remove-Item -Recurse -Force $BundleDir }
 New-Item -ItemType Directory -Force -Path $BundleDir | Out-Null
 
 Copy-Item $BuiltExe $OutExe -Force
-Copy-Item $BuiltExe (Join-Path $BundleDir "BeyondYouTube.exe") -Force
+Copy-Item $BuiltExe (Join-Path $BundleDir "VidKatalog.exe") -Force
 Copy-Item (Join-Path $RootDir "README.md") (Join-Path $BundleDir "README.md") -Force
+Copy-Item (Join-Path $RootDir "README.en.md") (Join-Path $BundleDir "README.en.md") -Force
 Copy-Item (Join-Path $RootDir "LICENSE") (Join-Path $BundleDir "LICENSE") -Force
 $LocalesSrc = Join-Path $RootDir "locales"
 if (Test-Path $LocalesSrc) {

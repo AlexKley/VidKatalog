@@ -590,4 +590,78 @@ mod tests {
             vec!["rust", "design-systems", "iced"]
         );
     }
+
+    #[test]
+    fn ai_key_masking_defaults_and_enum_parsers() {
+        let short_key = AiApiKey {
+            id: 1,
+            name: "Short".to_string(),
+            provider: AiProvider::Gemini,
+            api_key: "12345678".to_string(),
+            model: "gemini-2.5-pro".to_string(),
+            transcription_model: None,
+            base_url: Some("   ".to_string()),
+            is_default: true,
+            created_at: String::new(),
+        };
+        assert_eq!(short_key.masked_key(), "••••");
+        assert_eq!(
+            short_key.effective_base_url(),
+            AiProvider::Gemini.default_base_url()
+        );
+        assert_eq!(short_key.effective_transcription_model(), "gemini-2.5-pro");
+
+        let openai_key = AiApiKey {
+            id: 2,
+            name: "Groq".to_string(),
+            provider: AiProvider::OpenAiCompatible,
+            api_key: "gsk_abcd1234wxyz".to_string(),
+            model: "llama-3.3-70b".to_string(),
+            transcription_model: Some("  ".to_string()),
+            base_url: Some("https://api.groq.com/openai/v1".to_string()),
+            is_default: false,
+            created_at: String::new(),
+        };
+        assert_eq!(openai_key.masked_key(), "gsk_••••wxyz");
+        assert_eq!(
+            openai_key.effective_base_url(),
+            "https://api.groq.com/openai/v1"
+        );
+        assert_eq!(openai_key.effective_transcription_model(), "whisper-1");
+
+        assert_eq!(AiProvider::parse("google"), AiProvider::Gemini);
+        assert_eq!(AiProvider::parse("GEMINI"), AiProvider::Gemini);
+        assert_eq!(AiProvider::parse("other"), AiProvider::OpenAiCompatible);
+
+        assert_eq!(
+            TranscriptSource::parse("youtube_subtitles"),
+            TranscriptSource::YouTubeSubtitles
+        );
+        assert_eq!(
+            TranscriptSource::parse("ai_transcription"),
+            TranscriptSource::AiTranscription
+        );
+        assert_eq!(TranscriptSource::parse("unknown"), TranscriptSource::Manual);
+
+        assert_eq!(ChatRole::parse("assistant"), ChatRole::Assistant);
+        assert_eq!(ChatRole::parse("user"), ChatRole::User);
+        assert_eq!(ChatRole::parse("anything"), ChatRole::User);
+
+        let meta = YouTubeVideoMetadata {
+            id: "dQw4w9WgXcQ".to_string(),
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            title: "Demo".to_string(),
+            channel_title: "Chan".to_string(),
+            thumbnail_url: Some("https://img.example/hq.jpg".to_string()),
+            duration: Some("4:20".to_string()),
+        };
+        let new_video = meta.into_new_video(Some(5), Some("/cache/thumb.jpg".to_string()));
+        assert_eq!(new_video.folder_id, Some(5));
+        assert_eq!(
+            new_video.local_thumb_path.as_deref(),
+            Some("/cache/thumb.jpg")
+        );
+        assert!(!new_video.is_favorite);
+        assert!(new_video.tags.is_empty());
+    }
 }

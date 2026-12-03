@@ -189,6 +189,7 @@ pub enum Message {
 pub struct DatabaseLoaded {
     pub db: Database,
     pub snapshot: LibrarySnapshot,
+    pub migrated_legacy: bool,
 }
 
 #[derive(Debug, Clone)]

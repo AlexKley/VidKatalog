@@ -1,11 +1,34 @@
-use iced::widget::{button, container, row, space, text, text_input};
-use iced::{Alignment, Element, Length};
+use std::sync::OnceLock;
+
+use iced::widget::{button, container, image, row, space, text, text_input};
+use iced::{Alignment, ContentFit, Element, Length};
 use yt_core::I18n;
 
 use crate::app::search_input_id;
 use crate::message::Message;
 use crate::state::SearchMode;
-use crate::theme::{self, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE};
+use crate::theme::{self, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META};
+
+const LOGO_PT_BYTES: &[u8] = include_bytes!("../../../../assets/vidkatalog-logo-pt.png");
+const LOGO_EN_BYTES: &[u8] = include_bytes!("../../../../assets/vidkatalog-logo-en.png");
+
+fn use_pt_logo(locale_code: &str) -> bool {
+    locale_code.to_ascii_lowercase().starts_with("pt")
+}
+
+fn logo_pt_handle() -> image::Handle {
+    static HANDLE: OnceLock<image::Handle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| image::Handle::from_bytes(LOGO_PT_BYTES))
+        .clone()
+}
+
+fn logo_en_handle() -> image::Handle {
+    static HANDLE: OnceLock<image::Handle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| image::Handle::from_bytes(LOGO_EN_BYTES))
+        .clone()
+}
 
 pub struct HeaderProps<'a> {
     pub i18n: &'a I18n,
@@ -19,23 +42,20 @@ pub struct HeaderProps<'a> {
 
 pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     let i18n = props.i18n;
-    let brand_badge = container(
-        text("▶")
-            .size(TEXT_META)
-            .color(theme::TEXT_PRIMARY)
-            .shaping(text::Shaping::Advanced),
-    )
-    .padding([4, 8])
-    .style(theme::pill_accent_style);
+    let logo_handle = if use_pt_logo(i18n.active_code()) {
+        logo_pt_handle()
+    } else {
+        logo_en_handle()
+    };
 
-    let brand = row![
-        brand_badge,
-        text("BeyondYouTube")
-            .size(TEXT_TITLE)
-            .color(theme::TEXT_PRIMARY),
-    ]
-    .spacing(SPACE_SM)
-    .align_y(Alignment::Center);
+    let brand = container(
+        image(logo_handle)
+            .width(Length::Fixed(150.0))
+            .height(Length::Fixed(46.0))
+            .content_fit(ContentFit::Contain),
+    )
+    .padding([2, 6])
+    .style(theme::brand_logo_container_style);
 
     let mode_toggle = row![
         button(text(i18n.t("header.mode_local")).size(TEXT_META))
@@ -175,4 +195,24 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::top_bar_style)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+    #[test]
+    fn header_logos_are_valid_pngs_and_select_by_locale() {
+        assert!(LOGO_PT_BYTES.starts_with(PNG_SIGNATURE));
+        assert!(LOGO_EN_BYTES.starts_with(PNG_SIGNATURE));
+        assert_ne!(LOGO_PT_BYTES, LOGO_EN_BYTES);
+
+        assert!(use_pt_logo("pt-BR"));
+        assert!(use_pt_logo("pt"));
+        assert!(use_pt_logo("PT-PT"));
+        assert!(!use_pt_logo("en"));
+        assert!(!use_pt_logo("es"));
+    }
 }

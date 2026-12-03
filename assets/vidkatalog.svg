@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="vkGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2580E6"/>
+      <stop offset="50%" stop-color="#1FB5C9"/>
+      <stop offset="100%" stop-color="#2EE5B8"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="48" fill="#23282E"/>
+  <path d="M114 44 C114 37 120 32 127 32 L212 32 C219 32 224 37 224 44 L224 214 C224 221 216 225 210 220 L169 182 L128 220 C122 225 114 221 114 214 L114 176 L176 140 C186 134 186 120 176 114 L114 78 Z" fill="url(#vkGrad)"/>
+  <path d="M32 62 C32 53 41 48 49 52 L162 118 C170 123 170 133 162 138 L49 204 C41 208 32 203 32 194 Z M66 96 L66 160 L122 128 Z" fill="url(#vkGrad)" fill-rule="evenodd"/>
+</svg>
+

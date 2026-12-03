@@ -406,7 +406,7 @@ async fn create_temp_work_dir(prefix: &str, video_id: &str) -> CoreResult<PathBu
         .unwrap_or_default()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
-        "beyond_youtube_{prefix}_{video_id}_{}_{nanos}",
+        "vidkatalog_{prefix}_{video_id}_{}_{nanos}",
         std::process::id()
     ));
     tokio::fs::create_dir_all(&dir).await?;
@@ -580,5 +580,34 @@ hoje vamos falar de Rust
         assert_eq!(active_subtitle_at(&cues, 5.1), Some("Bem-vindos ao canal"));
         assert_eq!(active_subtitle_at(&cues, 20.0), None);
         assert_eq!(active_subtitle_at(&cues, 3732.0), Some("Conclusão final"));
+    }
+
+    #[tokio::test]
+    async fn parses_all_timestamp_formats_sorts_out_of_order_and_rejects_invalid_video_id() {
+        let mixed = "\
+(00:10) Segunda linha
+continuação sem timestamp
+00:02 - Primeira linha
+[01:00:05] Terceira linha
+";
+        let cues = parse_transcript_cues(mixed);
+        assert_eq!(cues.len(), 3);
+        assert_eq!(cues[0].text, "Primeira linha");
+        assert_eq!(cues[1].text, "Segunda linha continuação sem timestamp");
+        assert_eq!(cues[2].text, "Terceira linha");
+
+        assert_eq!(active_subtitle_at(&cues, -1.0), None);
+        assert_eq!(active_subtitle_at(&cues, 2.0), Some("Primeira linha"));
+        assert_eq!(
+            active_subtitle_at(&cues, 10.5),
+            Some("Segunda linha continuação sem timestamp")
+        );
+        assert_eq!(active_subtitle_at(&[], 0.0), None);
+        assert!(parse_transcript_cues("Texto puro sem timestamps").is_empty());
+
+        let err = extract_youtube_subtitles("https://youtu.be/bad", "../bad")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::InvalidVideoId(_)));
     }
 }

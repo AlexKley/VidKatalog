@@ -65,7 +65,7 @@ pub fn default_downloads_dir() -> PathBuf {
         .or_else(dirs::download_dir)
         .or_else(dirs::data_local_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("BeyondYouTube")
+        .join("VidKatalog")
 }
 
 pub async fn download_video_locally(
@@ -214,12 +214,50 @@ mod tests {
 
     #[test]
     fn parses_last_non_empty_printed_filepath() {
-        let stdout = "\n/home/user/Videos/BeyondYouTube/Rust Tutorial [dQw4w9WgXcQ].mp4\n\n";
+        let stdout = "\n/home/user/Videos/VidKatalog/Rust Tutorial [dQw4w9WgXcQ].mp4\n\n";
         assert_eq!(
             parse_printed_filepath(stdout),
             Some(PathBuf::from(
-                "/home/user/Videos/BeyondYouTube/Rust Tutorial [dQw4w9WgXcQ].mp4"
+                "/home/user/Videos/VidKatalog/Rust Tutorial [dQw4w9WgXcQ].mp4"
             ))
         );
+        assert_eq!(parse_printed_filepath("   \n\n  "), None);
+    }
+
+    #[tokio::test]
+    async fn download_rejects_invalid_video_id_and_locates_downloaded_file_by_id() {
+        let dir = std::env::temp_dir().join(format!("vidkatalog_dl_qa_{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+
+        let err = download_video_locally(
+            "https://www.youtube.com/watch?v=bad",
+            "../invalid",
+            DownloadQuality::Medium,
+            &dir,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CoreError::InvalidVideoId(_)));
+        assert!(!dir.exists(), "invalid ID must fail before creating dir");
+
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let target_file = dir.join("Rust Demo [dQw4w9WgXcQ].mp4");
+        let other_file = dir.join("Other [abc12345678].mp4");
+        tokio::fs::write(&target_file, b"mp4bytes").await.unwrap();
+        tokio::fs::write(&other_file, b"other").await.unwrap();
+
+        assert_eq!(
+            find_downloaded_file_for_id(&dir, "dQw4w9WgXcQ").await,
+            Some(target_file)
+        );
+        assert_eq!(find_downloaded_file_for_id(&dir, "missing1234").await, None);
+
+        for quality in DownloadQuality::ALL {
+            assert!(!quality.label().is_empty());
+            assert!(!quality.description().is_empty());
+            assert_eq!(quality.to_string(), quality.label());
+        }
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

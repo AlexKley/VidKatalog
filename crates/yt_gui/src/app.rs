@@ -27,7 +27,8 @@ use crate::state::{
 };
 use crate::theme;
 
-const APP_DATA_DIR: &str = "beyond-youtube";
+const APP_DATA_DIR: &str = "vidkatalog";
+const LEGACY_APP_DATA_DIR: &str = "beyond-youtube";
 const DB_FILE_NAME: &str = "library.db";
 const PLAYER_TICK_MS: u64 = 33;
 const YOUTUBE_SEARCH_LIMIT: u8 = 21;
@@ -219,18 +220,18 @@ impl App {
                 .find(|v| v.id == playback.video_id)
                 .or(playback.preview_video.as_ref())
             {
-                return format!("BeyondYouTube — ▶ {}", video.title);
+                return format!("VidKatalog — ▶ {}", video.title);
             }
         }
         if self.search_mode == SearchMode::YouTube {
-            return format!("BeyondYouTube — {}", self.i18n.t("search.title"));
+            return format!("VidKatalog — {}", self.i18n.t("search.title"));
         }
         let section = active_section_title(
             &self.folders,
             self.active_filter,
             self.active_channel.as_deref(),
         );
-        format!("BeyondYouTube — {section}")
+        format!("VidKatalog — {section}")
     }
 
     pub fn theme(&self) -> Theme {
@@ -279,6 +280,10 @@ impl App {
                 self.videos = loaded.snapshot.videos;
                 self.channels = loaded.snapshot.channels;
                 self.ai_keys = loaded.snapshot.ai_keys;
+                if loaded.migrated_legacy {
+                    self.has_youtube_api_key = YouTubeClient::from_env().has_api_key();
+                    self.i18n = I18n::load();
+                }
                 self.sync_selected_ai_key();
                 Task::none()
             }
@@ -2630,12 +2635,53 @@ fn resolve_db_path() -> PathBuf {
         .join(DB_FILE_NAME)
 }
 
+async fn migrate_legacy_data_between(
+    legacy_dir: &std::path::Path,
+    new_dir: &std::path::Path,
+) -> bool {
+    if !legacy_dir.is_dir() {
+        return false;
+    }
+
+    let mut migrated = false;
+    let new_db = new_dir.join(DB_FILE_NAME);
+    let legacy_db = legacy_dir.join(DB_FILE_NAME);
+    if !new_db.exists() && legacy_db.is_file() {
+        for name in [DB_FILE_NAME, "library.db-wal", "library.db-shm"] {
+            let src = legacy_dir.join(name);
+            let dst = new_dir.join(name);
+            if src.is_file() && !dst.exists() && tokio::fs::copy(&src, &dst).await.is_ok() {
+                migrated = true;
+            }
+        }
+    }
+
+    for name in ["youtube_api_key.txt", "language.txt"] {
+        let src = legacy_dir.join(name);
+        let dst = new_dir.join(name);
+        if src.is_file() && !dst.exists() && tokio::fs::copy(&src, &dst).await.is_ok() {
+            migrated = true;
+        }
+    }
+
+    migrated
+}
+
+async fn migrate_legacy_data_if_needed(new_dir: &std::path::Path) -> bool {
+    let legacy_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(LEGACY_APP_DATA_DIR);
+    migrate_legacy_data_between(&legacy_dir, new_dir).await
+}
+
 async fn initialize_database() -> Result<DatabaseLoaded, String> {
     let db_path = resolve_db_path();
+    let mut migrated_legacy = false;
     if let Some(parent) = db_path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
             .map_err(|err| err.to_string())?;
+        migrated_legacy = migrate_legacy_data_if_needed(parent).await;
     }
 
     let db = Database::connect_file(&db_path)
@@ -2643,7 +2689,11 @@ async fn initialize_database() -> Result<DatabaseLoaded, String> {
         .map_err(|err| err.to_string())?;
     let snapshot = load_library_snapshot(db.clone()).await?;
 
-    Ok(DatabaseLoaded { db, snapshot })
+    Ok(DatabaseLoaded {
+        db,
+        snapshot,
+        migrated_legacy,
+    })
 }
 
 async fn load_library_snapshot(db: Database) -> Result<LibrarySnapshot, String> {
@@ -2952,7 +3002,7 @@ async fn export_library_to_json_file(db: Database) -> Result<JsonExportSummary, 
         .await
         .map_err(|e| e.to_string())?;
 
-    let filename = format!("beyond-youtube-export-{}.json", export.exported_at_unix);
+    let filename = format!("vidkatalog-export-{}.json", export.exported_at_unix);
     let path = export_dir.join(filename);
     tokio::fs::write(&path, json)
         .await
@@ -2986,7 +3036,7 @@ mod tests {
         assert_eq!(YOUTUBE_SEARCH_LIMIT, 21);
         assert_eq!(
             app.title(),
-            format!("BeyondYouTube — {}", app.i18n.t("search.title"))
+            format!("VidKatalog — {}", app.i18n.t("search.title"))
         );
 
         let preview = YouTubeSearchItem {
@@ -3006,7 +3056,7 @@ mod tests {
             .active_playback
             .as_ref()
             .is_some_and(|p| p.preview_item.is_some()));
-        assert_eq!(app.title(), "BeyondYouTube — ▶ Preview Video");
+        assert_eq!(app.title(), "VidKatalog — ▶ Preview Video");
 
         let _ = app.update(Message::ClosePlayer);
         assert!(app.active_playback.is_none());
@@ -3019,11 +3069,11 @@ mod tests {
         let _ = app.update(Message::SelectFilter(VideoFilter::Favorites));
         assert_eq!(app.search_mode, SearchMode::Local);
         assert_eq!(app.active_filter, VideoFilter::Favorites);
-        assert_eq!(app.title(), "BeyondYouTube — Favoritos");
+        assert_eq!(app.title(), "VidKatalog — Favoritos");
 
         let _ = app.update(Message::SelectChannelFilter(Some("Fireship".to_string())));
         assert_eq!(app.active_channel.as_deref(), Some("Fireship"));
-        assert_eq!(app.title(), "BeyondYouTube — Fireship");
+        assert_eq!(app.title(), "VidKatalog — Fireship");
 
         let _ = app.update(Message::ToggleNewChannelForm);
         assert!(app.show_new_channel_form);
@@ -3267,5 +3317,461 @@ mod tests {
         assert!(matches!(app.active_modal, Some(ActiveModal::Help)));
         let _ = app.update(Message::EscapePressed);
         assert!(app.active_modal.is_none());
+    }
+
+    #[test]
+    fn phase4_youtube_search_save_preview_promotion_and_clear() {
+        let (mut app, _) = App::boot();
+        app.folders.push(Folder {
+            id: 10,
+            name: "Estudos".to_string(),
+            parent_id: None,
+            icon: "folder".to_string(),
+            position: 0,
+            created_at: String::new(),
+        });
+
+        let _ = app.update(Message::SelectFilter(VideoFilter::Folder(10)));
+        let _ = app.update(Message::SetSearchMode(SearchMode::YouTube));
+        assert_eq!(app.search_mode, SearchMode::YouTube);
+        assert_eq!(app.youtube_save_catalog_id, Some(10));
+
+        let _ = app.update(Message::SearchChanged("rust iced".to_string()));
+        let item = YouTubeSearchItem {
+            metadata: yt_core::YouTubeVideoMetadata {
+                id: "dQw4w9WgXcQ".to_string(),
+                url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+                title: "Rust Iced Architecture".to_string(),
+                channel_title: "Rust Lab".to_string(),
+                thumbnail_url: None,
+                duration: Some("12:30".to_string()),
+            },
+            cached_thumb_path: None,
+        };
+
+        // Search finished populates results
+        let _ = app.update(Message::YouTubeSearchFinished(Ok(vec![item.clone()])));
+        assert!(!app.youtube_searching);
+        assert_eq!(app.youtube_results.len(), 1);
+
+        // Preview unsaved result -> Save -> YouTubeResultSaved promotes playback to saved library video
+        let _ = app.update(Message::PreviewYouTubeResult(item.clone()));
+        assert!(app
+            .active_playback
+            .as_ref()
+            .is_some_and(|p| p.preview_item.is_some() && p.preview_video.is_some()));
+
+        let saved_video = Video {
+            id: "dQw4w9WgXcQ".to_string(),
+            url: item.metadata.url.clone(),
+            title: item.metadata.title.clone(),
+            channel_title: item.metadata.channel_title.clone(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("12:30".to_string()),
+            is_favorite: false,
+            folder_id: Some(10),
+            notes: None,
+            tags: Vec::new(),
+            created_at: String::new(),
+        };
+        let _ = app.update(Message::YouTubeResultSaved {
+            video_id: "dQw4w9WgXcQ".to_string(),
+            result: Ok(saved_video),
+        });
+        assert_eq!(app.videos.len(), 1);
+        assert!(app
+            .active_playback
+            .as_ref()
+            .is_some_and(|p| p.preview_item.is_none() && p.preview_video.is_none()));
+
+        // Search error sets error banner
+        let _ = app.update(Message::YouTubeSearchFinished(Err(
+            "Quota exceeded".to_string()
+        )));
+        assert!(app.banner.as_ref().is_some_and(|b| b.is_error));
+
+        // ClearSearch in YouTube mode clears both query and results
+        let _ = app.update(Message::ClearSearch);
+        assert!(app.search_query.is_empty());
+        assert!(app.youtube_results.is_empty());
+    }
+
+    #[test]
+    fn phase4_add_url_modal_notes_sync_and_external_open_feedback() {
+        let (mut app, _) = App::boot();
+        app.folders.push(Folder {
+            id: 5,
+            name: "Tutoriais".to_string(),
+            parent_id: None,
+            icon: "folder".to_string(),
+            position: 0,
+            created_at: String::new(),
+        });
+        app.videos.push(Video {
+            id: "vid12345678".to_string(),
+            url: "https://www.youtube.com/watch?v=vid12345678".to_string(),
+            title: "Tutorial".to_string(),
+            channel_title: "Dev".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("5:00".to_string()),
+            is_favorite: false,
+            folder_id: Some(5),
+            notes: Some("Nota antiga".to_string()),
+            tags: Vec::new(),
+            created_at: String::new(),
+        });
+
+        // Open Add URL modal while inside Folder(5) pre-selects catalog 5
+        let _ = app.update(Message::SelectFilter(VideoFilter::Folder(5)));
+        let _ = app.update(Message::OpenAddUrlModal);
+        assert!(matches!(
+            app.active_modal,
+            Some(ActiveModal::AddUrl {
+                target_catalog_id: Some(5),
+                ..
+            })
+        ));
+
+        let _ = app.update(Message::ModalUrlChanged(
+            "https://youtu.be/dQw4w9WgXcQ".to_string(),
+        ));
+        let _ = app.update(Message::ModalTagsChanged("#rust, gui".to_string()));
+        let _ = app.update(Message::ModalCatalogSelected(FolderOption::unfiled()));
+        if let Some(ActiveModal::AddUrl {
+            url_input,
+            target_catalog_id,
+            tags_input,
+            ..
+        }) = &app.active_modal
+        {
+            assert_eq!(url_input, "https://youtu.be/dQw4w9WgXcQ");
+            assert_eq!(*target_catalog_id, None);
+            assert_eq!(tags_input, "#rust, gui");
+        } else {
+            panic!("expected AddUrl modal");
+        }
+        let _ = app.update(Message::CloseModal);
+        assert!(app.active_modal.is_none());
+
+        // Edit notes modal syncs both library video and active player notes
+        let _ = app.update(Message::PlayVideo("vid12345678".to_string()));
+        let _ = app.update(Message::OpenNotesModal("vid12345678".to_string()));
+        let _ = app.update(Message::NotesModalAction(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new(" — atualizada".to_string())),
+        )));
+        let _ = app.update(Message::SaveNotesModal);
+        assert!(app.videos[0]
+            .notes
+            .as_deref()
+            .unwrap()
+            .contains("atualizada"));
+        assert!(app
+            .active_playback
+            .as_ref()
+            .unwrap()
+            .notes_content
+            .text()
+            .contains("atualizada"));
+
+        // External browser open result handling
+        let _ = app.update(Message::ExternalOpenFinished(Err(
+            "xdg-open missing".to_string()
+        )));
+        assert!(app
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.is_error && b.message.contains("xdg-open missing")));
+        let _ = app.update(Message::DismissBanner);
+        assert!(app.banner.is_none());
+    }
+
+    #[test]
+    fn settings_language_youtube_key_download_and_json_export_transitions() {
+        let (mut app, _) = App::boot();
+        app.videos.push(Video {
+            id: "dQw4w9WgXcQ".to_string(),
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            title: "Demo".to_string(),
+            channel_title: "Chan".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: None,
+            is_favorite: false,
+            folder_id: None,
+            notes: None,
+            tags: Vec::new(),
+            created_at: String::new(),
+        });
+
+        // Escape closes Settings popup first
+        let _ = app.update(Message::ToggleSettingsMenu);
+        assert!(app.settings_menu_open);
+        let _ = app.update(Message::EscapePressed);
+        assert!(!app.settings_menu_open);
+
+        // Open Language modal closes Settings popup
+        let _ = app.update(Message::ToggleSettingsMenu);
+        let _ = app.update(Message::OpenLanguageModal);
+        assert!(!app.settings_menu_open);
+        assert!(matches!(app.active_modal, Some(ActiveModal::Language)));
+        let _ = app.update(Message::CloseModal);
+
+        // Open YouTube API Key modal and edit input
+        let _ = app.update(Message::ToggleSettingsMenu);
+        let _ = app.update(Message::OpenYouTubeApiKeyModal);
+        assert!(!app.settings_menu_open);
+        let _ = app.update(Message::YouTubeApiKeyInputChanged(
+            "AIzaTest123".to_string(),
+        ));
+        assert!(matches!(
+            &app.active_modal,
+            Some(ActiveModal::YouTubeApiKey { key_input }) if key_input == "AIzaTest123"
+        ));
+        let _ = app.update(Message::CloseModal);
+
+        // Export JSON without DB reports error; Exported Ok/Err resets flag
+        let _ = app.update(Message::ExportLibraryJson);
+        assert!(app.banner.as_ref().is_some_and(|b| b.is_error));
+        app.is_exporting_json = true;
+        let _ = app.update(Message::LibraryJsonExported(Ok(JsonExportSummary {
+            path: "/tmp/export.json".to_string(),
+            videos: 3,
+            catalogs: 2,
+            channels: 1,
+            transcripts: 1,
+        })));
+        assert!(!app.is_exporting_json);
+        assert!(app
+            .banner
+            .as_ref()
+            .is_some_and(|b| !b.is_error && b.message.contains("/tmp/export.json")));
+
+        // Download modal dir change + finished Ok/Err
+        let _ = app.update(Message::OpenDownloadModal("dQw4w9WgXcQ".to_string()));
+        let _ = app.update(Message::DownloadDirChanged("/tmp/downloads".to_string()));
+        assert_eq!(app.last_download_dir, "/tmp/downloads");
+
+        let _ = app.update(Message::VideoDownloadFinished(Ok(
+            yt_core::DownloadedVideo {
+                video_id: "dQw4w9WgXcQ".to_string(),
+                path: PathBuf::from("/tmp/downloads/demo.mp4"),
+                quality: DownloadQuality::High,
+                size_bytes: 2048,
+            },
+        )));
+        assert!(matches!(
+            &app.active_modal,
+            Some(ActiveModal::DownloadVideo {
+                is_downloading: false,
+                completed_path: Some(p),
+                completed_size_bytes: Some(2048),
+                error: None,
+                ..
+            }) if p == "/tmp/downloads/demo.mp4"
+        ));
+
+        let _ = app.update(Message::VideoDownloadFinished(Err(
+            "yt-dlp failed".to_string()
+        )));
+        assert!(matches!(
+            &app.active_modal,
+            Some(ActiveModal::DownloadVideo {
+                is_downloading: false,
+                error: Some(err),
+                ..
+            }) if err == "yt-dlp failed"
+        ));
+    }
+
+    #[test]
+    fn ai_chat_tags_delete_playback_and_library_reload_cleanup() {
+        let (mut app, _) = App::boot();
+        app.folders.push(Folder {
+            id: 1,
+            name: "Rust".to_string(),
+            parent_id: None,
+            icon: "folder".to_string(),
+            position: 0,
+            created_at: String::new(),
+        });
+        app.videos.push(Video {
+            id: "v_play_1".to_string(),
+            url: "https://www.youtube.com/watch?v=v_play_1".to_string(),
+            title: "Playing Video".to_string(),
+            channel_title: "Rust Channel".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: None,
+            is_favorite: false,
+            folder_id: Some(1),
+            notes: None,
+            tags: vec!["rust".to_string()],
+            created_at: String::new(),
+        });
+
+        let _ = app.update(Message::PlayVideo("v_play_1".to_string()));
+        let _ = app.update(Message::VideoContextLoaded {
+            video_id: "v_play_1".to_string(),
+            transcript: Some(VideoTranscript {
+                video_id: "v_play_1".to_string(),
+                content: "[00:01] Hello".to_string(),
+                source: TranscriptSource::YouTubeSubtitles,
+                language: Some("en".to_string()),
+                updated_at: String::new(),
+            }),
+            chat_history: vec![ChatMessage {
+                id: 1,
+                video_id: "v_play_1".to_string(),
+                role: ChatRole::User,
+                content: "Hi".to_string(),
+                provider_name: None,
+                created_at: String::new(),
+            }],
+        });
+        {
+            let pb = app.active_playback.as_ref().unwrap();
+            assert_eq!(pb.subtitle_cues.len(), 1);
+            assert_eq!(pb.chat_history.len(), 1);
+        }
+
+        // ChatReplyReceived appends assistant reply and clears loading flag
+        app.active_playback.as_mut().unwrap().is_chat_loading = true;
+        let _ = app.update(Message::ChatReplyReceived {
+            video_id: "v_play_1".to_string(),
+            result: Ok(ChatMessage {
+                id: 2,
+                video_id: "v_play_1".to_string(),
+                role: ChatRole::Assistant,
+                content: "Summary".to_string(),
+                provider_name: Some("Gemini".to_string()),
+                created_at: String::new(),
+            }),
+        });
+        assert!(!app.active_playback.as_ref().unwrap().is_chat_loading);
+        assert_eq!(app.active_playback.as_ref().unwrap().chat_history.len(), 2);
+
+        // Deleting currently playing video closes player and removes video
+        let _ = app.update(Message::DeleteVideo("v_play_1".to_string()));
+        assert!(app.active_playback.is_none());
+        assert!(app.videos.is_empty());
+
+        // LibraryReloaded cleans up dangling active_filter, youtube_save_catalog_id, and active_tag
+        app.active_filter = VideoFilter::Folder(999);
+        app.youtube_save_catalog_id = Some(999);
+        app.active_tag = Some("orphan-tag".to_string());
+        let _ = app.update(Message::LibraryReloaded(Ok(LibrarySnapshot {
+            folders: Vec::new(),
+            videos: Vec::new(),
+            channels: Vec::new(),
+            ai_keys: Vec::new(),
+        })));
+        assert_eq!(app.active_filter, VideoFilter::All);
+        assert_eq!(app.youtube_save_catalog_id, None);
+        assert_eq!(app.active_tag, None);
+    }
+
+    #[test]
+    fn vidkatalog_window_icon_and_branding_are_consistent() {
+        let icon = iced::window::icon::from_file_data(
+            include_bytes!("../../../assets/vidkatalog.png"),
+            None,
+        );
+        assert!(
+            icon.is_ok(),
+            "embedded assets/vidkatalog.png must decode cleanly as a window icon"
+        );
+
+        let (app, _) = App::boot();
+        assert_eq!(app.theme().to_string(), "VidKatalog Dark");
+        assert!(app.title().starts_with("VidKatalog — "));
+    }
+
+    #[tokio::test]
+    async fn legacy_data_migration_copies_once_and_never_overwrites_existing_files() {
+        let base = std::env::temp_dir().join(format!(
+            "vidkatalog_legacy_migration_qa_{}",
+            std::process::id()
+        ));
+        let legacy_dir = base.join("beyond-youtube");
+        let new_dir = base.join("vidkatalog");
+        let _ = tokio::fs::remove_dir_all(&base).await;
+        tokio::fs::create_dir_all(&new_dir).await.unwrap();
+
+        // Missing legacy directory is a safe no-op
+        assert!(!migrate_legacy_data_between(&legacy_dir, &new_dir).await);
+
+        // Populate legacy directory with DB, WAL, API key, and saved language
+        tokio::fs::create_dir_all(&legacy_dir).await.unwrap();
+        tokio::fs::write(legacy_dir.join(DB_FILE_NAME), b"legacy-db")
+            .await
+            .unwrap();
+        tokio::fs::write(legacy_dir.join("library.db-wal"), b"legacy-wal")
+            .await
+            .unwrap();
+        tokio::fs::write(legacy_dir.join("youtube_api_key.txt"), b"AIzaLegacyKey")
+            .await
+            .unwrap();
+        tokio::fs::write(legacy_dir.join("language.txt"), b"en")
+            .await
+            .unwrap();
+
+        assert!(migrate_legacy_data_between(&legacy_dir, &new_dir).await);
+        assert_eq!(
+            tokio::fs::read(new_dir.join(DB_FILE_NAME)).await.unwrap(),
+            b"legacy-db"
+        );
+        assert_eq!(
+            tokio::fs::read(new_dir.join("library.db-wal"))
+                .await
+                .unwrap(),
+            b"legacy-wal"
+        );
+        assert_eq!(
+            tokio::fs::read(new_dir.join("youtube_api_key.txt"))
+                .await
+                .unwrap(),
+            b"AIzaLegacyKey"
+        );
+        assert_eq!(
+            tokio::fs::read(new_dir.join("language.txt")).await.unwrap(),
+            b"en"
+        );
+
+        // Subsequent runs must NOT overwrite existing user files in new_dir
+        tokio::fs::write(new_dir.join(DB_FILE_NAME), b"updated-db")
+            .await
+            .unwrap();
+        tokio::fs::write(new_dir.join("language.txt"), b"pt-BR")
+            .await
+            .unwrap();
+        assert!(!migrate_legacy_data_between(&legacy_dir, &new_dir).await);
+        assert_eq!(
+            tokio::fs::read(new_dir.join(DB_FILE_NAME)).await.unwrap(),
+            b"updated-db"
+        );
+        assert_eq!(
+            tokio::fs::read(new_dir.join("language.txt")).await.unwrap(),
+            b"pt-BR"
+        );
+
+        // Even if new_dir already has library.db, missing youtube_api_key.txt still migrates
+        tokio::fs::remove_file(new_dir.join("youtube_api_key.txt"))
+            .await
+            .unwrap();
+        assert!(migrate_legacy_data_between(&legacy_dir, &new_dir).await);
+        assert_eq!(
+            tokio::fs::read(new_dir.join("youtube_api_key.txt"))
+                .await
+                .unwrap(),
+            b"AIzaLegacyKey"
+        );
+        assert_eq!(
+            tokio::fs::read(new_dir.join(DB_FILE_NAME)).await.unwrap(),
+            b"updated-db"
+        );
+
+        let _ = tokio::fs::remove_dir_all(&base).await;
     }
 }

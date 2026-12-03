@@ -11,7 +11,7 @@ pub fn resolve_yt_dlp_binary() -> PathBuf {
     let mut candidates = Vec::new();
 
     if let Some(data_dir) = dirs::data_local_dir() {
-        candidates.push(data_dir.join("beyond-youtube").join("bin").join("yt-dlp"));
+        candidates.push(data_dir.join("vidkatalog").join("bin").join("yt-dlp"));
     }
     if let Some(home_dir) = dirs::home_dir() {
         candidates.push(home_dir.join(".local").join("bin").join("yt-dlp"));

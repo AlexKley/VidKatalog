@@ -205,35 +205,53 @@ impl VideoRepository {
         let pattern = format!("%{escaped}%");
 
         let tag_needle = trimmed.trim_start_matches('#');
-        let escaped_tag = tag_needle
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        let tag_pattern = format!("%{escaped_tag}%");
+        let rows = if tag_needle.is_empty() {
+            sqlx::query_as::<_, VideoRow>(
+                r#"
+                SELECT
+                    id, url, title, channel_title, thumbnail_url,
+                    local_thumb_path, duration, is_favorite, folder_id, notes, created_at
+                FROM videos
+                WHERE title LIKE ?1 ESCAPE '\'
+                   OR channel_title LIKE ?1 ESCAPE '\'
+                   OR COALESCE(notes, '') LIKE ?1 ESCAPE '\'
+                ORDER BY created_at DESC, id ASC
+                "#,
+            )
+            .bind(pattern)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            let escaped_tag = tag_needle
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let tag_pattern = format!("%{escaped_tag}%");
 
-        let rows = sqlx::query_as::<_, VideoRow>(
-            r#"
-            SELECT
-                id, url, title, channel_title, thumbnail_url,
-                local_thumb_path, duration, is_favorite, folder_id, notes, created_at
-            FROM videos
-            WHERE title LIKE ?1 ESCAPE '\'
-               OR channel_title LIKE ?1 ESCAPE '\'
-               OR COALESCE(notes, '') LIKE ?1 ESCAPE '\'
-               OR EXISTS (
-                    SELECT 1
-                    FROM video_tags vt
-                    INNER JOIN tags t ON t.id = vt.tag_id
-                    WHERE vt.video_id = videos.id
-                      AND t.name LIKE ?2 ESCAPE '\'
-               )
-            ORDER BY created_at DESC, id ASC
-            "#,
-        )
-        .bind(pattern)
-        .bind(tag_pattern)
-        .fetch_all(&self.pool)
-        .await?;
+            sqlx::query_as::<_, VideoRow>(
+                r#"
+                SELECT
+                    id, url, title, channel_title, thumbnail_url,
+                    local_thumb_path, duration, is_favorite, folder_id, notes, created_at
+                FROM videos
+                WHERE title LIKE ?1 ESCAPE '\'
+                   OR channel_title LIKE ?1 ESCAPE '\'
+                   OR COALESCE(notes, '') LIKE ?1 ESCAPE '\'
+                   OR EXISTS (
+                        SELECT 1
+                        FROM video_tags vt
+                        INNER JOIN tags t ON t.id = vt.tag_id
+                        WHERE vt.video_id = videos.id
+                          AND t.name LIKE ?2 ESCAPE '\'
+                   )
+                ORDER BY created_at DESC, id ASC
+                "#,
+            )
+            .bind(pattern)
+            .bind(tag_pattern)
+            .fetch_all(&self.pool)
+            .await?
+        };
 
         let videos: Vec<Video> = rows.into_iter().map(Into::into).collect();
         self.attach_tags(videos).await
@@ -258,7 +276,11 @@ impl VideoRepository {
         let duration = input.duration.unwrap_or(existing.duration);
         let is_favorite = input.is_favorite.unwrap_or(existing.is_favorite);
         let folder_id = input.folder_id.unwrap_or(existing.folder_id);
-        let notes = input.notes.unwrap_or(existing.notes);
+        let notes_changed = input.notes.is_some();
+        let notes = input
+            .notes
+            .map(|opt| opt.filter(|text| !text.trim().is_empty()))
+            .unwrap_or(existing.notes);
 
         let row = sqlx::query_as::<_, VideoRow>(
             r#"
@@ -285,10 +307,36 @@ impl VideoRepository {
         .bind(duration)
         .bind(is_favorite)
         .bind(folder_id)
-        .bind(notes)
+        .bind(&notes)
         .bind(id)
         .fetch_one(&self.pool)
         .await?;
+
+        if notes_changed {
+            match notes.as_deref() {
+                Some(content) => {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO video_notes (video_id, content, updated_at)
+                        VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                        ON CONFLICT(video_id) DO UPDATE SET
+                            content = excluded.content,
+                            updated_at = CURRENT_TIMESTAMP
+                        "#,
+                    )
+                    .bind(id)
+                    .bind(content)
+                    .execute(&self.pool)
+                    .await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM video_notes WHERE video_id = ?1")
+                        .bind(id)
+                        .execute(&self.pool)
+                        .await?;
+                }
+            }
+        }
 
         let mut video: Video = row.into();
         video.tags = existing.tags;
@@ -342,41 +390,14 @@ impl VideoRepository {
     }
 
     pub async fn update_notes(&self, id: &str, notes: Option<String>) -> DbResult<Video> {
-        let updated = self
-            .update(
-                id,
-                UpdateVideo {
-                    notes: Some(notes.clone()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-
-        match notes.as_deref().filter(|text| !text.trim().is_empty()) {
-            Some(content) => {
-                sqlx::query(
-                    r#"
-                    INSERT INTO video_notes (video_id, content, updated_at)
-                    VALUES (?1, ?2, CURRENT_TIMESTAMP)
-                    ON CONFLICT(video_id) DO UPDATE SET
-                        content = excluded.content,
-                        updated_at = CURRENT_TIMESTAMP
-                    "#,
-                )
-                .bind(id)
-                .bind(content)
-                .execute(&self.pool)
-                .await?;
-            }
-            None => {
-                sqlx::query("DELETE FROM video_notes WHERE video_id = ?1")
-                    .bind(id)
-                    .execute(&self.pool)
-                    .await?;
-            }
-        }
-
-        Ok(updated)
+        self.update(
+            id,
+            UpdateVideo {
+                notes: Some(notes),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn get_notes_by_video_id(&self, id: &str) -> DbResult<Option<String>> {

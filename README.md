@@ -1,8 +1,14 @@
-# BeyondYouTube
+<p align="center">
+  <img src="assets/vidkatalog-logo-pt.png" alt="VidKatalog — Sua Biblioteca de Vídeos" width="520" />
+</p>
 
-> **Organizador local, rápido e livre de distrações para sua biblioteca do YouTube** — construído em **Rust**, **Iced 0.14**, **SQLite** e **GStreamer**.
+# VidKatalog
 
-O **BeyondYouTube** permite pesquisar, salvar, catalogar, assistir, legendar, transcrever, anotar, conversar com IA e baixar vídeos do YouTube diretamente no seu desktop, com **100% dos seus dados armazenados localmente em SQLite** e sem depender de feeds algorítmicos.
+> 🌐 **Idioma / Language:** **Português (Brasil)** | [English](README.en.md)
+
+> **Sua biblioteca local de vídeos, rápida e livre de distrações** — construído em **Rust**, **Iced 0.14**, **SQLite** e **GStreamer**.
+
+O **VidKatalog** permite pesquisar, salvar, catalogar, assistir, legendar, transcrever, anotar, conversar com IA e baixar vídeos da web (com suporte integrado a links e busca do YouTube) diretamente no seu desktop, com **100% dos seus dados armazenados localmente em SQLite** e sem depender de feeds algorítmicos.
 
 ---
 
@@ -21,7 +27,8 @@ O **BeyondYouTube** permite pesquisar, salvar, catalogar, assistir, legendar, tr
 - [Testes, Lint e Qualidade](#testes-lint-e-qualidade)
 - [Geração de Releases (Linux AppImage, macOS e Windows)](#geração-de-releases-linux-appimage-macos-e-windows)
 - [Documentação Técnica](#documentação-técnica)
-- [Privacidade e Segurança](#privacidade-e-segurança)
+- [Desenvolvimento Assistido por IA (Google Antigravity)](#desenvolvimento-assistido-por-ia-google-antigravity)
+- [Privacidade, Segurança e Aviso Legal](#privacidade-segurança-e-aviso-legal)
 - [Licença](#licença)
 
 ---
@@ -50,18 +57,18 @@ O **BeyondYouTube** permite pesquisar, salvar, catalogar, assistir, legendar, tr
 - **Painel de Anotações:** coluna lateral direita com editor de notas, botão **`+ Carimbo [MM:SS]`** para inserir o timestamp atual da reprodução e persistência vinculada ao `video_id` na base SQLite (`video_notes` + `videos.notes`).
 
 ### Transcrição e Chat com IA
-- **Extração de Legendas do YouTube (Multi-passo):** extrai primeiro legendas oficiais/manuais e depois a faixa original do vídeo (`.*-orig`) via `yt-dlp`, evitando bloqueios `HTTP 429` em traduções automáticas.
-- **Transcrição de Áudio por IA (Fallback ou Sob Demanda):** se o vídeo não possuir legendas no YouTube (ou ao clicar em `Transcrever c/ IA`), baixa o áudio temporariamente e transcreve via IA:
+- **Extração de Legendas (Multi-passo):** extrai primeiro legendas oficiais/manuais e depois a faixa original do vídeo (`.*-orig`) via `yt-dlp`, evitando bloqueios `HTTP 429` em traduções automáticas.
+- **Transcrição de Áudio por IA (Fallback ou Sob Demanda):** se o vídeo não possuir legendas (ou ao clicar em `Transcrever c/ IA`), baixa o áudio temporariamente e transcreve via IA:
   - **Google Gemini:** suporte nativo a áudios curtos (`inline_data`) e **áudios longos acima de 14 MB via Gemini Files API** (limpeza automática do arquivo remoto após transcrever).
   - **OpenAI / Compatível (OpenAI Whisper, Groq Whisper, etc.):** compactação automática opcional para fala mono `16 kHz / 24 kbps` via `ffmpeg` quando o áudio excede 24 MB.
 - **Múltiplas Chaves de IA Nomeadas (`⚙ Configurações → Chaves de IA`):** cadastre, **edite**, defina padrão e exclua várias chaves nomeadas para **Google Gemini** ou qualquer provedor **OpenAI-compatível** (OpenAI, Groq, OpenRouter, Ollama local).
 - **Chat Contextual sobre o Vídeo (`CHAT IA`):** caixa de chat abaixo das anotações que envia à IA selecionada os metadados do vídeo, tags, suas anotações atuais e a transcrição salva; toda a conversa fica persistida no SQLite por `video_id`.
 
-### Download Local, Exportação JSON e Ajuda
-- **Download Local com Escolha de Qualidade:** baixe qualquer vídeo da biblioteca ou do player em **`Baixa (360p)`**, **`Média (720p)`** ou **`Alta (1080p+)`**, escolhendo a pasta de destino (padrão `~/Vídeos/BeyondYouTube` ou `~/Downloads/BeyondYouTube`), com atalhos para abrir a pasta ou o arquivo baixado.
-- **Exportação Completa em JSON (`⚙ Configurações → Exportar JSON`):** exporta catálogos, canais inscritos, vídeos (com tags e notas), transcrições e histórico de conversas de IA para `~/Downloads/beyond-youtube-export-<timestamp>.json` (chaves secretas de API **nunca** são exportadas).
-- **Idiomas e Tradução Comunitária (`⚙ Configurações → Idioma / Tradução`):** suporte a arquivos JSON externos de tradução, já acompanhando **Português (Brasil)** (`locales/pt-BR.json`), **English** (`locales/en.json`) e um **modelo comunitário** (`locales/template.json`).
-- **Menu Configurações e Tela de Ajuda (`? Ajuda`):** cabeçalho limpo com submenu popup de configurações e modal de ajuda integrado com guia de uso e atalhos.
+### Download Local, Exportação JSON, Idiomas e Ajuda
+- **Download Local com Escolha de Qualidade:** baixe qualquer vídeo da biblioteca ou do player em **`Baixa (360p)`**, **`Média (720p)`** ou **`Alta (1080p+)`**, escolhendo a pasta de destino (padrão `~/Vídeos/VidKatalog` ou `~/Downloads/VidKatalog`), com atalhos para abrir a pasta ou o arquivo baixado.
+- **Exportação Completa em JSON (`⚙ Configurações → Exportar JSON`):** exporta catálogos, canais inscritos, vídeos (com tags e notas), transcrições e histórico de conversas de IA para `~/Downloads/vidkatalog-export-<timestamp>.json` (chaves secretas de API **nunca** são exportadas).
+- **Idiomas e Tradução Comunitária (`⚙ Configurações → Idioma / Tradução`):** suporte a arquivos JSON externos de tradução, já acompanhando **Português (Brasil)** (`locales/pt-BR.json`), **English** (`locales/en.json`) e um **modelo comunitário** (`locales/template.json`), além de alternar automaticamente o logotipo do cabeçalho entre PT e EN.
+- **Menu Configurações e Tela de Ajuda (`? Ajuda`):** cabeçalho limpo com submenu popup de configurações e modal de ajuda integrado e traduzido.
 
 ---
 
@@ -71,7 +78,7 @@ O projeto segue **Clean Architecture** organizada em um Cargo Workspace de 3 cra
 
 | Camada / Crate | Responsabilidade | Principais Tecnologias |
 | :--- | :--- | :--- |
-| **`yt-core`** | Modelos de domínio, parser de URLs do YouTube, cliente HTTP (YouTube Data API v3 + oEmbed), cache local de miniaturas, resolução de streams e downloads (`yt-dlp`), extração/parse de legendas VTT/timestamps e cliente multi-provedor de IA | `reqwest` (rustls), `serde`, `serde_json`, `tokio`, `base64`, `url`, `thiserror` |
+| **`yt-core`** | Modelos de domínio, parser de URLs, cliente HTTP (YouTube Data API v3 + oEmbed + fallback `yt-dlp`), cache local de miniaturas, resolução de streams e downloads (`yt-dlp`), extração/parse de legendas VTT/timestamps, cliente multi-provedor de IA e carregador de idiomas JSON | `reqwest` (rustls), `serde`, `serde_json`, `tokio`, `base64`, `url`, `thiserror` |
 | **`yt-db`** | Conexão SQLite (WAL + Foreign Keys), migrations automáticas via `sqlx`, repositórios assíncronos (`Folder`, `Video`, `Channel`, `AiKey`, `Transcript`, `Chat`) e exportação `LibraryExport` | `sqlx` (`sqlite`, `migrate`, `runtime-tokio`) |
 | **`yt-gui`** | Interface gráfica desktop em Dark Mode (The Elm Architecture: `App`, `Message`, `update`, `view`, `subscription`), player GStreamer embarcado e sistema de design fiel a `docs/06_Design_System.md` | `iced 0.14` (`tokio`, `image`), `gstreamer 0.23`, `gstreamer-app`, `gstreamer-video`, `open` |
 
@@ -80,13 +87,17 @@ O projeto segue **Clean Architecture** organizada em um Cargo Workspace de 3 cra
 ## Estrutura do Projeto
 
 ```text
-BeyondYouTube/
+VidKatalog/
 ├── Cargo.toml                         # Workspace Rust e dependências compartilhadas
 ├── .env.example                       # Modelo de variáveis de ambiente
+├── README.md                          # Documentação (Português)
+├── README.en.md                       # Documentação (English)
 ├── assets/
-│   ├── beyond-youtube.svg             # Ícone vetorial da aplicação
-│   ├── beyond-youtube.png             # Ícone PNG (256x256) para AppImage/desktop
-│   └── beyond-youtube.desktop         # Desktop entry Linux / AppImage
+│   ├── vidkatalog.svg                 # Ícone vetorial da aplicação
+│   ├── vidkatalog.png                 # Ícone PNG (256x256) para janela e AppImage
+│   ├── vidkatalog-logo-pt.png         # Logotipo completo (Português)
+│   ├── vidkatalog-logo-en.png         # Logotipo completo (English)
+│   └── vidkatalog.desktop             # Desktop entry Linux / AppImage
 ├── locales/
 │   ├── pt-BR.json                     # Tradução Português (Brasil)
 │   ├── en.json                        # Tradução English
@@ -103,7 +114,7 @@ BeyondYouTube/
     │   ├── i18n.rs                    # Carregador de idiomas externos JSON + fallback embutido
     │   ├── models.rs                  # Entidades (Folder, Video, Channel, AiApiKey, LibraryExport...)
     │   ├── youtube_url.rs             # Parser de URLs e formatação ISO-8601
-    │   ├── youtube_client.rs          # YouTube Data API v3 + fallback oEmbed
+    │   ├── youtube_client.rs          # YouTube Data API v3 + oEmbed + busca sem chave via yt-dlp
     │   ├── thumbnail_cache.rs         # Cache local de thumbnails
     │   ├── stream_resolver.rs         # Resolução de stream de vídeo via yt-dlp
     │   ├── video_downloader.rs        # Download local em Baixa/Média/Alta via yt-dlp
@@ -129,9 +140,9 @@ BeyondYouTube/
 
 Os dados são armazenados automaticamente no diretório local de dados do usuário:
 
-- **Linux:** `~/.local/share/beyond-youtube/library.db`
-- **macOS:** `~/Library/Application Support/beyond-youtube/library.db`
-- **Windows:** `%LOCALAPPDATA%\beyond-youtube\library.db`
+- **Linux:** `~/.local/share/vidkatalog/library.db`
+- **macOS:** `~/Library/Application Support/vidkatalog/library.db`
+- **Windows:** `%LOCALAPPDATA%\vidkatalog\library.db`
 
 ### Tabelas SQLite (Migrations em `crates/yt_db/migrations/`)
 1. `folders` — Catálogos e subcatálogos hierárquicos (`parent_id` com `ON DELETE CASCADE`).
@@ -144,9 +155,10 @@ Os dados são armazenados automaticamente no diretório local de dados do usuár
 8. `ai_api_keys` — Chaves nomeadas de IA, provedor, modelo de chat, modelo de transcrição, URL base e flag padrão.
 
 **Outros diretórios locais:**
-- **Cache de miniaturas:** `~/.cache/beyond-youtube/thumbnails/` (Linux) / equivalente do SO.
-- **Downloads de vídeos:** `~/Vídeos/BeyondYouTube/` (ou `~/Downloads/BeyondYouTube/`, configurável no modal de download).
-- **Exportação JSON:** `~/Downloads/beyond-youtube-export-<unix_timestamp>.json`.
+- **Cache de miniaturas:** `~/.cache/vidkatalog/thumbnails/` (Linux) / equivalente do SO.
+- **Traduções externas:** `~/.local/share/vidkatalog/locales/` (Linux) / equivalente do SO.
+- **Downloads de vídeos:** `~/Vídeos/VidKatalog/` (ou `~/Downloads/VidKatalog/`, configurável no modal de download).
+- **Exportação JSON:** `~/Downloads/vidkatalog-export-<unix_timestamp>.json`.
 
 ---
 
@@ -196,9 +208,9 @@ brew install pkg-config gstreamer gst-plugins-base gst-plugins-good gst-plugins-
 ```bash
 # 1. Clone o repositório
 git clone <URL_DO_REPOSITORIO>
-cd BeyondYouTube
+cd VidKatalog
 
-# 2. Configure as variáveis de ambiente (opcional, para busca no YouTube)
+# 2. Configure as variáveis de ambiente (opcional)
 cp .env.example .env
 
 # 3. Compile e execute em modo desenvolvimento
@@ -218,12 +230,13 @@ cargo build --release
 Crie um arquivo `.env` na raiz do projeto (nunca commite este arquivo):
 
 ```dotenv
-# Opcional: habilita a busca integrada na aba "YouTube" (YouTube Data API v3)
-# Sem essa chave, a importação direta por URL continua funcionando via oEmbed.
+# Opcional: habilita busca mais rápida via YouTube Data API v3 e filtro nativo por idioma.
+# Sem essa chave, a busca funciona via yt-dlp e a importação por URL funciona via oEmbed.
 YOUTUBE_API_KEY=sua_chave_youtube_data_api_v3
 ```
 
-As **chaves de IA** (Gemini, OpenAI, Groq, OpenRouter, Ollama) são gerenciadas diretamente dentro da interface em **`⚙ Configurações → Chaves de IA`** e salvas no banco SQLite local.
+Você também pode configurar a `YOUTUBE_API_KEY` diretamente pela interface em **`⚙ Configurações → Chave API YouTube`**.  
+As **chaves de IA** (Gemini, OpenAI, Groq, OpenRouter, Ollama) são gerenciadas diretamente em **`⚙ Configurações → Chaves de IA`** e salvas no banco SQLite local.
 
 ---
 
@@ -231,8 +244,8 @@ As **chaves de IA** (Gemini, OpenAI, Groq, OpenRouter, Ollama) são gerenciadas 
 
 1. **Criar Catálogos:** clique em `+ Novo` na seção `CATÁLOGO` da barra lateral para criar catálogos raiz ou subcatálogos.
 2. **Adicionar Vídeos:**
-   - Clique em **`+ Adicionar URL`** no topo (ou use a barra rápida no rodapé) para salvar um link do YouTube com catálogo, tags e anotações iniciais.
-   - Ou alterne a busca no topo para **`YouTube`**, escolha o idioma desejado, pesquise e clique em **`+ Salvar`** (ou **`Salvar Busca no Catálogo`**).
+   - Clique em **`+ Adicionar URL`** no topo (ou use a barra rápida no rodapé) para salvar um link com catálogo, tags e anotações iniciais.
+   - Ou alterne a busca no topo para **`YouTube`**, escolha o idioma desejado, pesquise (21 resultados em grade 3×7), pré-visualize com **`▶ Assistir`** e clique em **`+ Salvar`** (ou **`+ Salvar Busca no Catálogo`**).
 3. **Assistir, Legendar e Anotar:**
    - Clique em **`▶ Assistir`** em qualquer vídeo.
    - Na coluna direita, alterne entre **`Anotações`** (use **`+ Carimbo [MM:SS]`** e **`Salvar Notas na Base`**) e **`Transcrição`** (use **`Extrair Legenda`** ou **`Transcrever c/ IA`**).
@@ -244,13 +257,13 @@ As **chaves de IA** (Gemini, OpenAI, Groq, OpenRouter, Ollama) são gerenciadas 
 5. **Baixar Vídeos Localmente:**
    - Clique em **`↓`** no card ou **`↓ Baixar`** no player, escolha **`Baixa (360p)`**, **`Média (720p)`** ou **`Alta (1080p+)`** e clique em **`↓ Baixar Vídeo`**.
 6. **Exportar Dados em JSON:**
-   - Abra **`⚙ Configurações → Exportar JSON`** para gerar um backup portátil completo em `~/Downloads/beyond-youtube-export-<timestamp>.json`.
+   - Abra **`⚙ Configurações → Exportar JSON`** para gerar um backup portátil completo em `~/Downloads/vidkatalog-export-<timestamp>.json`.
 
 ---
 
 ## Idiomas e Traduções Comunitárias (`locales/`)
 
-O BeyondYouTube suporta arquivos externos de tradução em formato **JSON** para facilitar contribuições da comunidade sem precisar recompilar o aplicativo.
+O **VidKatalog** suporta arquivos externos de tradução em formato **JSON** para facilitar contribuições da comunidade sem precisar recompilar o aplicativo.
 
 ### Idiomas inclusos
 - [`locales/pt-BR.json`](locales/pt-BR.json) — **Português (Brasil)** (padrão)
@@ -258,10 +271,10 @@ O BeyondYouTube suporta arquivos externos de tradução em formato **JSON** para
 - [`locales/template.json`](locales/template.json) — **Modelo oficial para novas traduções**
 
 ### Como adicionar ou testar uma nova tradução
-1. No aplicativo, abra **`⚙ Configurações → Idioma / Tradução`** e clique em **`Abrir Pasta de Idiomas`** (o app cria automaticamente a pasta e copia o `template.json` para ela):
-   - **Linux:** `~/.local/share/beyond-youtube/locales/`
-   - **macOS:** `~/Library/Application Support/beyond-youtube/locales/`
-   - **Windows:** `%LOCALAPPDATA%\beyond-youtube\locales\`
+1. No aplicativo, abra **`⚙ Configurações → Idioma / Tradução`** e clique em **`Abrir Pasta de Idiomas`** (o app cria automaticamente a pasta e grava a versão mais recente do `template.json`):
+   - **Linux:** `~/.local/share/vidkatalog/locales/`
+   - **macOS:** `~/Library/Application Support/vidkatalog/locales/`
+   - **Windows:** `%LOCALAPPDATA%\vidkatalog\locales\`
 2. Copie `template.json` para `<codigo-bcp47>.json` (por exemplo `es-ES.json`, `fr-FR.json`, `de-DE.json`).
 3. Preencha os campos de cabeçalho (`code`, `name`, `native_name`, `author`) e traduza os valores dentro de `"strings"` (mantendo as chaves intactas).
 4. Clique em **`Recarregar Traduções`** no modal de idioma e selecione o novo idioma na lista.
@@ -281,7 +294,7 @@ O BeyondYouTube suporta arquivos externos de tradução em formato **JSON** para
 
 ## Testes, Lint e Qualidade
 
-O workspace possui **68 testes automatizados** cobrindo `yt-core`, `yt-db` (unitários + integração QA) e `yt-gui` (transições de estado):
+O workspace possui **84 testes automatizados** cobrindo `yt-core`, `yt-db` (unitários + integração QA) e `yt-gui` (transições de estado):
 
 ```bash
 # Rodar toda a suíte de testes
@@ -303,7 +316,7 @@ cargo build --release
 
 > **Nota técnica importante sobre empacotamento nativo:** como o `yt-gui` vincula bibliotecas C nativas do **GStreamer** (`pkg-config`) e backends gráficos nativos de cada sistema operacional (`Vulkan/OpenGL` no Linux, `Metal/AppKit` no macOS, `DirectX/WGL` no Windows), cada binário de release deve ser compilado em sua respectiva plataforma (localmente ou via CI/CD multi-OS).
 
-### 1. Release Automatizada Multi-OS (CI/CD)
+### 1. Release Automatizada Multi-OS (GitHub Actions)
 O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) compila e empacota automaticamente os 3 alvos em runners nativos (**Ubuntu**, **macOS** e **Windows**) sempre que uma tag `v*` é publicada (ou via execução manual `workflow_dispatch`):
 
 ```bash
@@ -312,9 +325,9 @@ git push origin v0.1.0
 ```
 
 Artefatos gerados automaticamente na Release:
-- **Linux:** `BeyondYouTube-<versao>-x86_64.AppImage`
-- **macOS (Apple Silicon & Intel):** `BeyondYouTube-<versao>-macos-arm64.dmg` e `BeyondYouTube-<versao>-macos-x86_64.dmg`
-- **Windows:** `BeyondYouTube-<versao>-windows-x86_64.zip` (contendo `BeyondYouTube.exe` + DLLs/plugins do GStreamer)
+- **Linux:** `VidKatalog-<versao>-x86_64.AppImage`
+- **macOS (Apple Silicon & Intel):** `VidKatalog-<versao>-macos-arm64.dmg` e `VidKatalog-<versao>-macos-x86_64.dmg`
+- **Windows:** `VidKatalog-<versao>-windows-x86_64.zip` (contendo `VidKatalog.exe` + DLLs/plugins do GStreamer + `locales/`)
 
 ### 2. Empacotamento Local por Plataforma
 
@@ -322,20 +335,20 @@ Artefatos gerados automaticamente na Release:
 ```bash
 chmod +x scripts/package-linux-appimage.sh
 ./scripts/package-linux-appimage.sh
-# Saída: dist/BeyondYouTube-0.1.0-x86_64.AppImage
+# Saída: dist/VidKatalog-0.1.0-x86_64.AppImage
 ```
 
 #### macOS — `.app` e `.dmg` (executar em um Mac)
 ```bash
 chmod +x scripts/package-macos.sh
 ./scripts/package-macos.sh
-# Saída: dist/BeyondYouTube-0.1.0-macos-<arch>.dmg
+# Saída: dist/VidKatalog-0.1.0-macos-<arch>.dmg
 ```
 
 #### Windows — `.exe` e `.zip` portátil (executar no PowerShell no Windows)
 ```powershell
 .\scripts\package-windows.ps1
-# Saída: dist\BeyondYouTube-0.1.0-windows-x86_64.exe e dist\BeyondYouTube-0.1.0-windows-x86_64.zip
+# Saída: dist\VidKatalog-0.1.0-windows-x86_64.exe e dist\VidKatalog-0.1.0-windows-x86_64.zip
 ```
 
 ---
@@ -354,11 +367,24 @@ Consulte a pasta `docs/` para as especificações completas do projeto:
 
 ---
 
-## Privacidade e Segurança
+## Desenvolvimento Assistido por IA (Google Antigravity)
+
+Esta aplicação foi projetada, implementada, testada e documentada com o auxílio do **[Google Antigravity](https://antigravity.google/)** (ambiente agêntico de engenharia de software da Google DeepMind).
+
+### Agentes e Capacidades Utilizadas
+- **Antigravity (Agente Principal de Engenharia):** condução ponta a ponta da arquitetura Clean Architecture em Rust (`yt-core`, `yt-db`, `yt-gui`), migrations SQLite, integração com YouTube Data API v3 / oEmbed / `yt-dlp`, player nativo GStreamer, transcrição e chat multi-provedor de IA, sistema de tradução comunitária (`locales/`), suíte de 84 testes automatizados e empacotamento multiplataforma.
+- **Subagente `research` (Análise de Codebase e Especificações):** inspeção de documentos de arquitetura (`docs/`), mapeamento de APIs e verificação de dependências em modo somente leitura.
+- **Skill `iced` (`.agents/skills/iced`):** diretrizes idiomáticas para interfaces em Rust com Iced (The Elm Architecture — `App`, `Message`, `update`, `view`, `Task`, `Subscription` e estilização customizada).
+- **Regras de Engenharia do Repositório (`AGENTS.md`):** garantia contínua de conformidade com o Design System (`docs/06_Design_System.md`), qualidade de código (`cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`) e histórico padronizado com Conventional Commits.
+
+---
+
+## Privacidade, Segurança e Aviso Legal
 
 - **Local-First:** banco SQLite, cache de miniaturas, notas, transcrições e conversas ficam exclusivamente na sua máquina.
 - **Segredos protegidos:** `.env` e credenciais locais são ignorados no `.gitignore`; a exportação JSON **exclui** todas as chaves de API cadastradas.
 - **Zero telemetria:** o aplicativo só realiza conexões de rede quando você busca/importa vídeos, assiste/baixa conteúdo ou consulta explicitamente um provedor de IA configurado por você.
+- **Aviso de Marca (Disclaimer):** o **VidKatalog** é um projeto independente e de código aberto, **sem qualquer afiliação, patrocínio ou endosso do YouTube ou da Google LLC**. *YouTube* é uma marca registrada da Google LLC.
 
 ---
 

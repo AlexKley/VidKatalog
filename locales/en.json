@@ -3,7 +3,7 @@
   "code": "en",
   "name": "English",
   "native_name": "English",
-  "author": "BeyondYouTube",
+  "author": "VidKatalog",
   "strings": {
     "header.mode_local": "Local",
     "header.mode_youtube": "YouTube",
@@ -61,7 +61,7 @@
     "search.preview": "▶ Watch",
     "search.save_to": "+ Save to",
     "search.searching_title": "Searching YouTube...",
-    "search.empty_title": "Search YouTube without leaving BeyondYouTube",
+    "search.empty_title": "Search YouTube without leaving VidKatalog",
     "search.empty_hint": "Type a topic or channel in the top bar (YouTube mode), choose a language and press Enter.",
     "search.no_results": "No videos found for this query. Try different keywords or change the language filter.",
 
@@ -112,7 +112,7 @@
     "modal.language_open_folder": "Open Locales Folder",
     "modal.language_reload": "Reload Translations",
     "modal.language_how_to": "To translate into another language, copy 'locales/template.json' into this folder named after your language code (e.g. 'es.json') and click 'Reload Translations'.",
-    "modal.help_title": "Help — BeyondYouTube",
+    "modal.help_title": "Help — VidKatalog",
     "modal.help_subtitle": "Quick guide for organizing, watching, AI transcription, downloads, translations, and shortcuts.",
 
     "help.section1_title": "1. Catalogs, Tags, and Subscribed Channels",

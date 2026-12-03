@@ -8,10 +8,10 @@ VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
 ARCH="${ARCH:-x86_64}"
 DIST_DIR="$ROOT_DIR/dist"
 BUILD_DIR="$ROOT_DIR/target/appimage"
-APPDIR="$BUILD_DIR/BeyondYouTube.AppDir"
-OUT_APPIMAGE="$DIST_DIR/BeyondYouTube-${VERSION}-${ARCH}.AppImage"
+APPDIR="$BUILD_DIR/VidKatalog.AppDir"
+OUT_APPIMAGE="$DIST_DIR/VidKatalog-${VERSION}-${ARCH}.AppImage"
 
-echo "==> Packaging BeyondYouTube v${VERSION} (${ARCH} AppImage)"
+echo "==> Packaging VidKatalog v${VERSION} (${ARCH} AppImage)"
 
 if [[ "${SKIP_CARGO_BUILD:-0}" != "1" ]]; then
   echo "==> Building release binary (yt-gui)..."
@@ -28,13 +28,13 @@ rm -rf "$APPDIR"
 mkdir -p \
   "$APPDIR/usr/bin" \
   "$APPDIR/usr/share/applications" \
-  "$APPDIR/usr/share/beyond-youtube/locales" \
+  "$APPDIR/usr/share/vidkatalog/locales" \
   "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
   "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
   "$DIST_DIR"
 
 if [[ -d "$ROOT_DIR/locales" ]]; then
-  cp "$ROOT_DIR"/locales/*.json "$APPDIR/usr/share/beyond-youtube/locales/"
+  cp "$ROOT_DIR"/locales/*.json "$APPDIR/usr/share/vidkatalog/locales/"
 fi
 
 cp "$BIN_PATH" "$APPDIR/usr/bin/yt-gui"
@@ -50,12 +50,12 @@ elif command -v yt-dlp >/dev/null 2>&1; then
   chmod +x "$APPDIR/usr/bin/yt-dlp"
 fi
 
-cp "$ROOT_DIR/assets/beyond-youtube.desktop" "$APPDIR/beyond-youtube.desktop"
-cp "$ROOT_DIR/assets/beyond-youtube.desktop" "$APPDIR/usr/share/applications/beyond-youtube.desktop"
-cp "$ROOT_DIR/assets/beyond-youtube.png" "$APPDIR/beyond-youtube.png"
-cp "$ROOT_DIR/assets/beyond-youtube.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/beyond-youtube.png"
-cp "$ROOT_DIR/assets/beyond-youtube.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/beyond-youtube.svg"
-ln -sf "beyond-youtube.png" "$APPDIR/.DirIcon"
+cp "$ROOT_DIR/assets/vidkatalog.desktop" "$APPDIR/vidkatalog.desktop"
+cp "$ROOT_DIR/assets/vidkatalog.desktop" "$APPDIR/usr/share/applications/vidkatalog.desktop"
+cp "$ROOT_DIR/assets/vidkatalog.png" "$APPDIR/vidkatalog.png"
+cp "$ROOT_DIR/assets/vidkatalog.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/vidkatalog.png"
+cp "$ROOT_DIR/assets/vidkatalog.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/vidkatalog.svg"
+ln -sf "vidkatalog.png" "$APPDIR/.DirIcon"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash

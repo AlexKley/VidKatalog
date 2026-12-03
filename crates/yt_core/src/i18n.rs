@@ -8,7 +8,7 @@ use crate::error::CoreResult;
 
 const BUILTIN_PT_BR: &str = include_str!("../../../locales/pt-BR.json");
 const BUILTIN_EN: &str = include_str!("../../../locales/en.json");
-const APP_DATA_DIR: &str = "beyond-youtube";
+const APP_DATA_DIR: &str = "vidkatalog";
 const LOCALES_SUBDIR: &str = "locales";
 const SAVED_LOCALE_FILE: &str = "language.txt";
 pub const DEFAULT_LOCALE_CODE: &str = "pt-BR";
@@ -57,11 +57,8 @@ impl Default for I18n {
 }
 
 impl I18n {
-    /// Loads built-in (`pt-BR`, `en`) and external community JSON locale packs from:
-    /// 1. `./locales/*.json` (current working directory)
-    /// 2. `<exe_dir>/../share/beyond-youtube/locales/*.json` (AppImage / installed bundles)
-    /// 3. `~/.local/share/beyond-youtube/locales/*.json` (user community overrides)
-    pub fn load() -> Self {
+    /// Loads only built-in locale packs (`pt-BR`, `en`) without reading user disk state.
+    pub fn load_builtin() -> Self {
         let fallback: LocalePack =
             serde_json::from_str(BUILTIN_PT_BR).expect("built-in pt-BR.json must be valid");
         let en_pack: LocalePack =
@@ -71,22 +68,30 @@ impl I18n {
         packs.insert(fallback.code.clone(), (fallback.clone(), false));
         packs.insert(en_pack.code.clone(), (en_pack, false));
 
-        for dir in locale_search_dirs() {
-            load_packs_from_dir(&dir, &mut packs);
-        }
-
-        let preferred = load_saved_locale_code().unwrap_or_else(|| DEFAULT_LOCALE_CODE.to_string());
-        let active_code = if packs.contains_key(&preferred) {
-            preferred
-        } else {
-            DEFAULT_LOCALE_CODE.to_string()
-        };
-
         Self {
-            active_code,
+            active_code: DEFAULT_LOCALE_CODE.to_string(),
             fallback,
             packs,
         }
+    }
+
+    /// Loads built-in (`pt-BR`, `en`) and external community JSON locale packs from:
+    /// 1. `./locales/*.json` (current working directory)
+    /// 2. `<exe_dir>/../share/vidkatalog/locales/*.json` (AppImage / installed bundles)
+    /// 3. `~/.local/share/vidkatalog/locales/*.json` (user community overrides)
+    pub fn load() -> Self {
+        let mut i18n = Self::load_builtin();
+
+        for dir in locale_search_dirs() {
+            load_packs_from_dir(&dir, &mut i18n.packs);
+        }
+
+        let preferred = load_saved_locale_code().unwrap_or_else(|| DEFAULT_LOCALE_CODE.to_string());
+        if i18n.packs.contains_key(&preferred) {
+            i18n.active_code = preferred;
+        }
+
+        i18n
     }
 
     pub fn active_code(&self) -> &str {
@@ -100,14 +105,22 @@ impl I18n {
             .unwrap_or_else(|| LocaleOption {
                 code: DEFAULT_LOCALE_CODE.to_string(),
                 label: "Português (Brasil) [pt-BR]".to_string(),
-                author: "BeyondYouTube".to_string(),
+                author: "VidKatalog".to_string(),
                 is_external: false,
             })
     }
 
-    pub fn set_locale(&mut self, code: &str) -> bool {
+    pub fn set_locale_in_memory(&mut self, code: &str) -> bool {
         if self.packs.contains_key(code) {
             self.active_code = code.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_locale(&mut self, code: &str) -> bool {
+        if self.set_locale_in_memory(code) {
             let _ = save_locale_code(code);
             true
         } else {
@@ -264,12 +277,19 @@ mod tests {
 
     #[test]
     fn switches_locale_and_falls_back_gracefully() {
-        let mut i18n = I18n::load();
-        assert!(i18n.set_locale("en"));
+        let mut i18n = I18n::load_builtin();
+        assert_eq!(i18n.active_code(), "pt-BR");
+
+        assert!(i18n.set_locale_in_memory("en"));
+        assert_eq!(i18n.active_code(), "en");
         assert_eq!(i18n.t("header.settings"), "Settings");
         assert_eq!(i18n.t("sidebar.all_videos"), "All Videos");
 
-        assert!(i18n.set_locale("pt-BR"));
+        // Unknown locale code is rejected and preserves current selection
+        assert!(!i18n.set_locale_in_memory("xx-unknown"));
+        assert_eq!(i18n.active_code(), "en");
+
+        assert!(i18n.set_locale_in_memory("pt-BR"));
         assert_eq!(i18n.t("header.settings"), "Configurações");
         assert_eq!(i18n.t("unknown.key"), "unknown.key");
     }
@@ -277,7 +297,7 @@ mod tests {
     #[test]
     fn loads_external_community_locale_pack_from_directory() {
         let temp_dir =
-            std::env::temp_dir().join(format!("beyond_youtube_i18n_test_{}", std::process::id()));
+            std::env::temp_dir().join(format!("vidkatalog_i18n_test_valid_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
 
@@ -289,18 +309,94 @@ mod tests {
             "author": "Comunidad",
             "strings": {
                 "header.settings": "Configuración",
-                "header.help": "Ayuda"
+                "header.help": "   "
             }
         }"#;
         std::fs::write(temp_dir.join("es.json"), es_json).unwrap();
 
-        let mut i18n = I18n::load();
+        let mut i18n = I18n::load_builtin();
         load_packs_from_dir(&temp_dir, &mut i18n.packs);
-        assert!(i18n.set_locale("es"));
+        assert!(i18n.set_locale_in_memory("es"));
         assert_eq!(i18n.t("header.settings"), "Configuración");
+        // Blank translation string falls back to pt-BR
+        assert_eq!(i18n.t("header.help"), "Ajuda");
         // Missing key automatically falls back to pt-BR
         assert_eq!(i18n.t("sidebar.catalog"), "CATÁLOGO");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn load_packs_from_dir_skips_template_placeholder_and_invalid_json() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "vidkatalog_i18n_test_invalid_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // template.json must be skipped even if it has a valid code
+        std::fs::write(
+            temp_dir.join("template.json"),
+            r#"{"code":"fr","name":"French","native_name":"Français","strings":{}}"#,
+        )
+        .unwrap();
+        // Placeholder xx-XX code must be skipped
+        std::fs::write(
+            temp_dir.join("placeholder.json"),
+            r#"{"code":"xx-XX","name":"Placeholder","native_name":"XX","strings":{}}"#,
+        )
+        .unwrap();
+        // Empty code and broken JSON must be skipped silently
+        std::fs::write(
+            temp_dir.join("empty.json"),
+            r#"{"code":"   ","name":"Empty","native_name":"Empty","strings":{}}"#,
+        )
+        .unwrap();
+        std::fs::write(temp_dir.join("broken.json"), "{ invalid json").unwrap();
+        // Non-JSON file must be skipped
+        std::fs::write(temp_dir.join("notes.txt"), "not a locale").unwrap();
+
+        let mut i18n = I18n::load_builtin();
+        load_packs_from_dir(&temp_dir, &mut i18n.packs);
+
+        let codes: Vec<String> = i18n
+            .available_locales()
+            .into_iter()
+            .map(|opt| opt.code)
+            .collect();
+        assert_eq!(codes, vec!["en".to_string(), "pt-BR".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn builtin_locales_use_vidkatalog_branding_and_paths() {
+        for raw in [
+            BUILTIN_PT_BR,
+            BUILTIN_EN,
+            include_str!("../../../locales/template.json"),
+        ] {
+            let pack: LocalePack = serde_json::from_str(raw).unwrap();
+            assert!(
+                !raw.to_ascii_lowercase().contains("beyondyoutube"),
+                "locale {} still contains legacy BeyondYouTube branding",
+                pack.code
+            );
+            assert!(
+                pack.strings
+                    .get("modal.help_title")
+                    .is_some_and(|title| title.contains("VidKatalog")),
+                "locale {} help title missing VidKatalog branding",
+                pack.code
+            );
+        }
+
+        let dir = user_locales_dir();
+        assert!(
+            dir.ends_with(Path::new("vidkatalog").join("locales")),
+            "unexpected user_locales_dir: {}",
+            dir.display()
+        );
     }
 }

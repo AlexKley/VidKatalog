@@ -16,7 +16,7 @@ use crate::youtube_url::{
 
 pub const DEFAULT_YOUTUBE_API_BASE_URL: &str = "https://www.googleapis.com/youtube/v3";
 pub const DEFAULT_YOUTUBE_OEMBED_URL: &str = "https://www.youtube.com/oembed";
-const APP_DATA_DIR: &str = "beyond-youtube";
+const APP_DATA_DIR: &str = "vidkatalog";
 const YOUTUBE_KEY_FILE: &str = "youtube_api_key.txt";
 
 pub fn default_youtube_api_key_path() -> PathBuf {
@@ -891,5 +891,128 @@ mod tests {
             parsed[0].thumbnail_url.as_deref(),
             Some("https://img.example/hq.jpg")
         );
+    }
+
+    #[test]
+    fn parse_yt_dlp_search_json_deduplicates_and_applies_fallbacks() {
+        let sample = r#"{
+            "entries": [
+                {
+                    "id": "abc12345678",
+                    "title": "   ",
+                    "uploader": "Uploader Fallback",
+                    "duration": 3665.0
+                },
+                {
+                    "id": "abc12345678",
+                    "title": "Duplicate Should Be Ignored",
+                    "channel": "Other"
+                },
+                {
+                    "id": "xyz98765432",
+                    "title": "With Duration String",
+                    "duration_string": "12:34",
+                    "thumbnail": "https://img.example/single.jpg"
+                }
+            ]
+        }"#;
+
+        let parsed = parse_yt_dlp_search_json(sample).unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        assert_eq!(parsed[0].id, "abc12345678");
+        assert_eq!(parsed[0].title, "Vídeo sem título");
+        assert_eq!(parsed[0].channel_title, "Uploader Fallback");
+        assert_eq!(parsed[0].duration.as_deref(), Some("1:01:05"));
+        assert_eq!(
+            parsed[0].thumbnail_url.as_deref(),
+            Some("https://i.ytimg.com/vi/abc12345678/hqdefault.jpg")
+        );
+
+        assert_eq!(parsed[1].id, "xyz98765432");
+        assert_eq!(parsed[1].channel_title, "Canal desconhecido");
+        assert_eq!(parsed[1].duration.as_deref(), Some("12:34"));
+        assert_eq!(
+            parsed[1].thumbnail_url.as_deref(),
+            Some("https://img.example/single.jpg")
+        );
+
+        assert!(matches!(
+            parse_yt_dlp_search_json("{ broken json"),
+            Err(CoreError::StreamResolutionFailed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn search_fallback_handles_empty_query_whitespace_key_and_api_success() {
+        let whitespace_key_client = YouTubeClient::new(Some("   ".to_string()));
+        assert!(!whitespace_key_client.has_api_key());
+        assert!(whitespace_key_client
+            .search_videos_with_fallback("   ", 10, Some("pt"))
+            .await
+            .unwrap()
+            .is_empty());
+
+        let base_url = spawn_mock_server(|path| {
+            if path.starts_with("/search?") && path.contains("relevanceLanguage=pt") {
+                (
+                    200,
+                    r#"{
+                        "items": [
+                            {
+                                "id": { "videoId": "dQw4w9WgXcQ" },
+                                "snippet": {
+                                    "title": "Rust em Português",
+                                    "channelTitle": "Canal Rust BR"
+                                }
+                            }
+                        ]
+                    }"#
+                    .to_string(),
+                )
+            } else if path.starts_with("/videos?") {
+                // Simulate duration batch failure; search must still succeed with duration = None.
+                (500, "Internal Server Error".to_string())
+            } else if path.starts_with("/oembed?") {
+                (500, "Upstream error".to_string())
+            } else {
+                (404, "{}".to_string())
+            }
+        })
+        .await;
+
+        let client = YouTubeClient::with_base_urls(
+            Some("valid-key".to_string()),
+            &base_url,
+            format!("{base_url}/oembed"),
+        );
+        assert!(client.has_api_key());
+
+        let results = client
+            .search_videos_with_fallback("rust", 21, Some("pt"))
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Rust em Português");
+        assert_eq!(results[0].duration, None);
+
+        // oEmbed 500 maps to ApiError (not VideoNotFound)
+        let oembed_err = client.fetch_via_oembed("dQw4w9WgXcQ").await.unwrap_err();
+        assert!(matches!(
+            oembed_err,
+            CoreError::ApiError { status: 500, .. }
+        ));
+    }
+
+    #[test]
+    fn vidkatalog_default_storage_paths_are_consistent() {
+        assert!(default_youtube_api_key_path()
+            .ends_with(std::path::Path::new("vidkatalog").join("youtube_api_key.txt")));
+        assert!(crate::default_downloads_dir().ends_with("VidKatalog"));
+        if let Ok(cache) = crate::ThumbnailCache::default_local() {
+            assert!(cache
+                .cache_dir()
+                .ends_with(std::path::Path::new("vidkatalog").join("thumbnails")));
+        }
     }
 }
