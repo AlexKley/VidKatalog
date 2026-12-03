@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
+use crate::youtube_url::{canonical_video_url, extract_video_id};
 
 const FORMAT_SELECTOR: &str =
     "best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]/18/best";
@@ -27,10 +28,8 @@ pub fn resolve_yt_dlp_binary() -> PathBuf {
 }
 
 pub async fn resolve_stream_url(video_url: &str) -> CoreResult<String> {
-    let trimmed = video_url.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::InvalidYouTubeUrl(video_url.to_string()));
-    }
+    let video_id = extract_video_id(video_url)?;
+    let safe_url = canonical_video_url(&video_id)?;
 
     let binary = resolve_yt_dlp_binary();
     let attempts: [&[&str]; 2] = [
@@ -40,7 +39,8 @@ pub async fn resolve_stream_url(video_url: &str) -> CoreResult<String> {
             "--no-warnings",
             "-f",
             FORMAT_SELECTOR,
-            trimmed,
+            "--",
+            safe_url.as_str(),
         ],
         &[
             "-g",
@@ -50,7 +50,8 @@ pub async fn resolve_stream_url(video_url: &str) -> CoreResult<String> {
             "youtube:player_client=android,ios,web",
             "-f",
             FORMAT_SELECTOR,
-            trimmed,
+            "--",
+            safe_url.as_str(),
         ],
     ];
 
@@ -100,13 +101,29 @@ fn parse_yt_dlp_output(stdout: &str) -> CoreResult<String> {
     stdout
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("http://") || line.starts_with("https://"))
+        .find(|line| validate_stream_url(line).is_ok())
         .map(str::to_string)
         .ok_or_else(|| {
             CoreError::StreamResolutionFailed(
                 "nenhuma URL de stream válida retornada pelo yt-dlp".to_string(),
             )
         })
+}
+
+pub fn validate_stream_url(raw: &str) -> CoreResult<&str> {
+    let trimmed = raw.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| CoreError::StreamResolutionFailed("URL de stream inválida".to_string()))?;
+    if !matches!(parsed.scheme(), "https" | "http")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str().is_none()
+    {
+        return Err(CoreError::StreamResolutionFailed(
+            "esquema ou host de stream não permitido".to_string(),
+        ));
+    }
+    Ok(trimmed)
 }
 
 #[cfg(test)]

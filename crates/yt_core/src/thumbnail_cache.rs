@@ -5,28 +5,64 @@ use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
 use crate::error::{CoreError, CoreResult};
-use crate::youtube_url::is_valid_video_id;
+use crate::youtube_url::{is_allowed_thumbnail_host, is_valid_video_id, validate_thumbnail_url};
 
 const CACHE_SUBDIR_APP: &str = "vidkatalog";
 const CACHE_SUBDIR_THUMBS: &str = "thumbnails";
 const SUPPORTED_EXTENSIONS: [&str; 3] = ["jpg", "webp", "png"];
+const MAX_THUMBNAIL_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct ThumbnailCache {
     cache_dir: PathBuf,
     http: reqwest::Client,
+    #[cfg(test)]
+    allow_insecure_loopback: bool,
 }
 
 impl ThumbnailCache {
     pub fn new(cache_dir: impl Into<PathBuf>) -> Self {
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("too many redirects");
+            }
+            let url = attempt.url();
+            let valid_redirect = url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.host_str().is_some_and(is_allowed_thumbnail_host);
+            if valid_redirect {
+                attempt.follow()
+            } else {
+                attempt.error("blocked redirect to untrusted thumbnail host")
+            }
+        });
+
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
+            .redirect(redirect_policy)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
         Self {
             cache_dir: cache_dir.into(),
             http,
+            #[cfg(test)]
+            allow_insecure_loopback: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn new_allow_loopback_for_tests(cache_dir: impl Into<PathBuf>) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            cache_dir: cache_dir.into(),
+            http,
+            allow_insecure_loopback: true,
         }
     }
 
@@ -67,14 +103,26 @@ impl ThumbnailCache {
             return Ok(existing);
         }
 
+        let validated_url = self.validate_fetch_url(thumbnail_url)?;
+
         tokio::fs::create_dir_all(&self.cache_dir).await?;
 
-        let response = self.http.get(thumbnail_url).send().await?;
+        let mut response = self.http.get(validated_url).send().await?;
         let status = response.status();
         if !status.is_success() {
             return Err(CoreError::ApiError {
                 status: status.as_u16(),
-                message: format!("failed to download thumbnail from {thumbnail_url}"),
+                message: "failed to download thumbnail".to_string(),
+            });
+        }
+
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_THUMBNAIL_BYTES as u64)
+        {
+            return Err(CoreError::ApiError {
+                status: 413,
+                message: "thumbnail exceeds maximum allowed size".to_string(),
             });
         }
 
@@ -85,7 +133,16 @@ impl ThumbnailCache {
             .map(str::to_string);
 
         let ext = resolve_extension(content_type.as_deref(), thumbnail_url);
-        let bytes = response.bytes().await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_THUMBNAIL_BYTES {
+                return Err(CoreError::ApiError {
+                    status: 413,
+                    message: "thumbnail exceeds maximum allowed size".to_string(),
+                });
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         let final_path = self.cache_dir.join(format!("{validated}.{ext}"));
         let temp_path = self.cache_dir.join(format!("{validated}.{ext}.tmp"));
@@ -94,6 +151,18 @@ impl ThumbnailCache {
         tokio::fs::rename(&temp_path, &final_path).await?;
 
         Ok(final_path)
+    }
+
+    fn validate_fetch_url(&self, thumbnail_url: &str) -> CoreResult<Url> {
+        #[cfg(test)]
+        if self.allow_insecure_loopback {
+            let parsed = Url::parse(thumbnail_url.trim())
+                .map_err(|_| CoreError::InvalidYouTubeUrl(thumbnail_url.to_string()))?;
+            if parsed.host_str() == Some("127.0.0.1") {
+                return Ok(parsed);
+            }
+        }
+        validate_thumbnail_url(thumbnail_url)
     }
 
     pub async fn evict(&self, video_id: &str) -> CoreResult<bool> {
@@ -220,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn downloads_caches_reuses_and_evicts_thumbnail() {
         let dir = unique_temp_dir("download_reuse");
-        let cache = ThumbnailCache::new(&dir);
+        let cache = ThumbnailCache::new_allow_loopback_for_tests(&dir);
         let payload = b"\xff\xd8\xff\xe0fake-jpeg-bytes";
         let (url, hits) = spawn_image_server(payload, "image/jpeg").await;
 
@@ -246,7 +315,7 @@ mod tests {
     #[tokio::test]
     async fn detects_webp_content_type_and_clears_cache() {
         let dir = unique_temp_dir("webp_clear");
-        let cache = ThumbnailCache::new(&dir);
+        let cache = ThumbnailCache::new_allow_loopback_for_tests(&dir);
         let payload = b"RIFFfake-webp";
         let (url, _) = spawn_image_server(payload, "image/webp").await;
 

@@ -11,6 +11,7 @@ const BUILTIN_EN: &str = include_str!("../../../locales/en.json");
 const APP_DATA_DIR: &str = "vidkatalog";
 const LOCALES_SUBDIR: &str = "locales";
 const SAVED_LOCALE_FILE: &str = "language.txt";
+const MAX_LOCALE_FILE_BYTES: u64 = 512 * 1024;
 pub const DEFAULT_LOCALE_CODE: &str = "pt-BR";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +190,7 @@ fn locale_search_dirs() -> Vec<PathBuf> {
         }
     }
 
+    #[cfg(debug_assertions)]
     if let Ok(cwd) = std::env::current_dir() {
         dirs_to_scan.push(cwd.join(LOCALES_SUBDIR));
     }
@@ -211,6 +213,12 @@ fn load_packs_from_dir(dir: &Path, packs: &mut BTreeMap<String, (LocalePack, boo
             continue;
         };
         if !name.ends_with(".json") || name.eq_ignore_ascii_case("template.json") {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() > MAX_LOCALE_FILE_BYTES {
             continue;
         }
 

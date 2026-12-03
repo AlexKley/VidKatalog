@@ -14,7 +14,7 @@ pub enum CoreError {
     MissingApiKey,
 
     #[error("HTTP request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
 
     #[error("YouTube API returned status {status}: {message}")]
     ApiError { status: u16, message: String },
@@ -39,4 +39,10 @@ pub enum CoreError {
 
     #[error("transcrição indisponível: {0}")]
     TranscriptUnavailable(String),
+}
+
+impl From<reqwest::Error> for CoreError {
+    fn from(err: reqwest::Error) -> Self {
+        Self::Http(err.without_url())
+    }
 }

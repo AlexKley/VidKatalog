@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use crate::error::{CoreError, CoreResult};
 use crate::models::{AiApiKey, AiProvider, ChatMessage, ChatRole, Video};
 use crate::transcript_extractor::compress_audio_for_speech;
+use crate::youtube_url::{validate_ai_base_url, validate_ai_model_name};
 
 const MAX_TRANSCRIPT_CHARS_IN_PROMPT: usize = 36_000;
 const GEMINI_INLINE_MAX_BYTES: usize = 14 * 1024 * 1024;
@@ -121,12 +122,10 @@ impl AiClient {
         audio_bytes: &[u8],
         mime_type: &str,
     ) -> CoreResult<String> {
+        let base_url = validated_base_url(key)?;
+        let model = validated_model(key.effective_transcription_model(), &key.name)?;
         let encoded = base64::engine::general_purpose::STANDARD.encode(audio_bytes);
-        let model = key.effective_transcription_model();
-        let url = format!(
-            "{}/models/{model}:generateContent",
-            key.effective_base_url().trim_end_matches('/')
-        );
+        let url = format!("{base_url}/models/{model}:generateContent");
 
         let body = json!({
             "contents": [{
@@ -146,7 +145,7 @@ impl AiClient {
         let response = self
             .http
             .post(url)
-            .query(&[("key", key.api_key.as_str())])
+            .header("x-goog-api-key", key.api_key.as_str())
             .json(&body)
             .send()
             .await?;
@@ -160,13 +159,15 @@ impl AiClient {
         audio_bytes: Vec<u8>,
         mime_type: &str,
     ) -> CoreResult<String> {
-        let base_url = key.effective_base_url().trim_end_matches('/');
-        let upload_url = gemini_files_upload_url(base_url);
+        let base_url = validated_base_url(key)?;
+        let model = validated_model(key.effective_transcription_model(), &key.name)?;
+        let upload_url = gemini_files_upload_url(&base_url);
 
         let upload_resp = self
             .http
             .post(&upload_url)
-            .query(&[("uploadType", "media"), ("key", key.api_key.as_str())])
+            .header("x-goog-api-key", key.api_key.as_str())
+            .query(&[("uploadType", "media")])
             .header("Content-Type", mime_type)
             .header("X-Goog-Upload-Protocol", "raw")
             .body(audio_bytes)
@@ -204,6 +205,7 @@ impl AiClient {
         let file_name = upload_json
             .pointer("/file/name")
             .and_then(Value::as_str)
+            .filter(|name| is_valid_gemini_file_name(name))
             .map(str::to_string);
 
         let mut state = upload_json
@@ -222,7 +224,7 @@ impl AiClient {
                 if let Ok(poll) = self
                     .http
                     .get(&status_url)
-                    .query(&[("key", key.api_key.as_str())])
+                    .header("x-goog-api-key", key.api_key.as_str())
                     .send()
                     .await
                 {
@@ -242,7 +244,7 @@ impl AiClient {
                 let _ = self
                     .http
                     .delete(format!("{base_url}/{name}"))
-                    .query(&[("key", key.api_key.as_str())])
+                    .header("x-goog-api-key", key.api_key.as_str())
                     .send()
                     .await;
             }
@@ -252,7 +254,6 @@ impl AiClient {
             });
         }
 
-        let model = key.effective_transcription_model();
         let gen_url = format!("{base_url}/models/{model}:generateContent");
         let body = json!({
             "contents": [{
@@ -272,7 +273,7 @@ impl AiClient {
         let response = self
             .http
             .post(gen_url)
-            .query(&[("key", key.api_key.as_str())])
+            .header("x-goog-api-key", key.api_key.as_str())
             .json(&body)
             .send()
             .await;
@@ -282,7 +283,7 @@ impl AiClient {
             let _ = self
                 .http
                 .delete(format!("{base_url}/{name}"))
-                .query(&[("key", key.api_key.as_str())])
+                .header("x-goog-api-key", key.api_key.as_str())
                 .send()
                 .await;
         }
@@ -298,11 +299,9 @@ impl AiClient {
         file_name: String,
         mime_type: &str,
     ) -> CoreResult<String> {
-        let url = format!(
-            "{}/audio/transcriptions",
-            key.effective_base_url().trim_end_matches('/')
-        );
-        let model = key.effective_transcription_model().to_string();
+        let base_url = validated_base_url(key)?;
+        let url = format!("{base_url}/audio/transcriptions");
+        let model = validated_model(key.effective_transcription_model(), &key.name)?.to_string();
 
         let file_part = reqwest::multipart::Part::bytes(audio_bytes)
             .file_name(file_name)
@@ -361,11 +360,9 @@ impl AiClient {
         history: &[ChatMessage],
         question: &str,
     ) -> CoreResult<String> {
-        let url = format!(
-            "{}/models/{}:generateContent",
-            key.effective_base_url().trim_end_matches('/'),
-            key.model
-        );
+        let base_url = validated_base_url(key)?;
+        let model = validated_model(&key.model, &key.name)?;
+        let url = format!("{base_url}/models/{model}:generateContent");
 
         let mut contents: Vec<Value> = history
             .iter()
@@ -396,7 +393,7 @@ impl AiClient {
         let response = self
             .http
             .post(url)
-            .query(&[("key", key.api_key.as_str())])
+            .header("x-goog-api-key", key.api_key.as_str())
             .json(&body)
             .send()
             .await?;
@@ -411,10 +408,9 @@ impl AiClient {
         history: &[ChatMessage],
         question: &str,
     ) -> CoreResult<String> {
-        let url = format!(
-            "{}/chat/completions",
-            key.effective_base_url().trim_end_matches('/')
-        );
+        let base_url = validated_base_url(key)?;
+        let model = validated_model(&key.model, &key.name)?;
+        let url = format!("{base_url}/chat/completions");
 
         let mut messages = vec![json!({
             "role": "system",
@@ -434,7 +430,7 @@ impl AiClient {
         }));
 
         let body = json!({
-            "model": key.model,
+            "model": model,
             "messages": messages
         });
 
@@ -474,6 +470,38 @@ impl AiClient {
                 message: "resposta vazia da API de chat".to_string(),
             })
     }
+}
+
+fn validated_base_url(key: &AiApiKey) -> CoreResult<String> {
+    validate_ai_base_url(key.effective_base_url()).map_err(|err| CoreError::AiError {
+        provider: key.name.clone(),
+        message: match err {
+            CoreError::AiError { message, .. } => message,
+            other => other.to_string(),
+        },
+    })?;
+    Ok(key.effective_base_url().trim_end_matches('/').to_string())
+}
+
+fn validated_model<'a>(raw: &'a str, provider_name: &str) -> CoreResult<&'a str> {
+    validate_ai_model_name(raw).map_err(|err| CoreError::AiError {
+        provider: provider_name.to_string(),
+        message: match err {
+            CoreError::AiError { message, .. } => message,
+            other => other.to_string(),
+        },
+    })
+}
+
+fn is_valid_gemini_file_name(name: &str) -> bool {
+    let Some(suffix) = name.strip_prefix("files/") else {
+        return false;
+    };
+    !suffix.is_empty()
+        && suffix.len() <= 128
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn gemini_files_upload_url(base_url: &str) -> String {

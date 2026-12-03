@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,6 +14,7 @@ use crate::models::YouTubeVideoMetadata;
 use crate::stream_resolver::resolve_yt_dlp_binary;
 use crate::youtube_url::{
     canonical_video_url, extract_video_id, format_iso8601_duration, is_valid_video_id,
+    validate_thumbnail_url,
 };
 
 pub const DEFAULT_YOUTUBE_API_BASE_URL: &str = "https://www.googleapis.com/youtube/v3";
@@ -45,8 +48,23 @@ pub fn save_youtube_api_key(key: Option<&str>) -> CoreResult<()> {
         Some(value) => {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
             }
-            std::fs::write(&path, value)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&path)?;
+            file.write_all(value.as_bytes())?;
+            file.sync_all()?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -63,12 +81,22 @@ pub fn save_youtube_api_key(key: Option<&str>) -> CoreResult<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct YouTubeClient {
     http: reqwest::Client,
     api_key: Option<String>,
     api_base_url: String,
     oembed_url: String,
+}
+
+impl fmt::Debug for YouTubeClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("YouTubeClient")
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("api_base_url", &self.api_base_url)
+            .field("oembed_url", &self.oembed_url)
+            .finish()
+    }
 }
 
 impl YouTubeClient {
@@ -85,7 +113,9 @@ impl YouTubeClient {
             return Self::new(Some(saved));
         }
 
+        #[cfg(debug_assertions)]
         let _ = dotenvy::dotenv();
+
         if std::env::var("YOUTUBE_API_KEY").is_err() {
             if let Some(data_dir) = dirs::data_local_dir() {
                 let app_env = data_dir.join(APP_DATA_DIR).join(".env");
@@ -184,7 +214,6 @@ impl YouTubeClient {
             ("type", "video"),
             ("q", trimmed),
             ("maxResults", limit.as_str()),
-            ("key", api_key),
         ];
 
         if let Some(lang) = relevance_language
@@ -197,6 +226,7 @@ impl YouTubeClient {
         let response = self
             .http
             .get(format!("{}/search", self.api_base_url))
+            .header("x-goog-api-key", api_key)
             .query(&query_params)
             .send()
             .await?;
@@ -217,12 +247,17 @@ impl YouTubeClient {
             .filter_map(|item| {
                 let id = item.id.video_id?;
                 let url = canonical_video_url(&id).ok()?;
+                let thumbnail_url = item
+                    .snippet
+                    .thumbnails
+                    .and_then(Thumbnails::best_url)
+                    .filter(|u| validate_thumbnail_url(u).is_ok());
                 Some(YouTubeVideoMetadata {
                     id,
                     url,
                     title: item.snippet.title,
                     channel_title: item.snippet.channel_title,
-                    thumbnail_url: item.snippet.thumbnails.and_then(Thumbnails::best_url),
+                    thumbnail_url,
                     duration: None,
                 })
             })
@@ -292,12 +327,15 @@ impl YouTubeClient {
         }
 
         let payload: OEmbedResponse = response.json().await?;
+        let thumbnail_url = payload
+            .thumbnail_url
+            .filter(|u| validate_thumbnail_url(u).is_ok());
         Ok(YouTubeVideoMetadata {
             id: trimmed.to_string(),
             url,
             title: payload.title,
             channel_title: payload.author_name,
-            thumbnail_url: payload.thumbnail_url,
+            thumbnail_url,
             duration: None,
         })
     }
@@ -310,11 +348,8 @@ impl YouTubeClient {
         let response = self
             .http
             .get(format!("{}/videos", self.api_base_url))
-            .query(&[
-                ("part", "snippet,contentDetails"),
-                ("id", video_id),
-                ("key", api_key),
-            ])
+            .header("x-goog-api-key", api_key)
+            .query(&[("part", "snippet,contentDetails"), ("id", video_id)])
             .send()
             .await?;
 
@@ -339,13 +374,18 @@ impl YouTubeClient {
             .content_details
             .and_then(|details| details.duration)
             .and_then(|iso| format_iso8601_duration(&iso));
+        let thumbnail_url = item
+            .snippet
+            .thumbnails
+            .and_then(Thumbnails::best_url)
+            .filter(|u| validate_thumbnail_url(u).is_ok());
 
         Ok(YouTubeVideoMetadata {
             id: item.id,
             url,
             title: item.snippet.title,
             channel_title: item.snippet.channel_title,
-            thumbnail_url: item.snippet.thumbnails.and_then(Thumbnails::best_url),
+            thumbnail_url,
             duration,
         })
     }
@@ -359,11 +399,8 @@ impl YouTubeClient {
         let response = self
             .http
             .get(format!("{}/videos", self.api_base_url))
-            .query(&[
-                ("part", "contentDetails"),
-                ("id", joined.as_str()),
-                ("key", api_key),
-            ])
+            .header("x-goog-api-key", api_key)
+            .query(&[("part", "contentDetails"), ("id", joined.as_str())])
             .send()
             .await?;
 
@@ -397,6 +434,7 @@ async fn search_via_yt_dlp(query: &str, max_results: u8) -> CoreResult<Vec<YouTu
             "--dump-single-json",
             "--no-warnings",
             "--no-playlist",
+            "--",
             &search_target,
         ])
         .output()
@@ -470,11 +508,13 @@ fn parse_yt_dlp_search_json(raw_json: &str) -> CoreResult<Vec<YouTubeVideoMetada
             .and_then(|item| item.get("url"))
             .and_then(Value::as_str)
             .map(str::to_string)
+            .filter(|u| validate_thumbnail_url(u).is_ok())
             .or_else(|| {
                 entry
                     .get("thumbnail")
                     .and_then(Value::as_str)
                     .map(str::to_string)
+                    .filter(|u| validate_thumbnail_url(u).is_ok())
             })
             .or_else(|| Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")));
         let duration = entry
@@ -872,7 +912,7 @@ mod tests {
                     "title": "Rust Async Deep Dive",
                     "channel": "Rust Lab",
                     "duration": 185.0,
-                    "thumbnails": [{"url": "https://img.example/hq.jpg"}]
+                    "thumbnails": [{"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"}]
                 },
                 {
                     "id": "invalid",
@@ -889,7 +929,7 @@ mod tests {
         assert_eq!(parsed[0].duration.as_deref(), Some("3:05"));
         assert_eq!(
             parsed[0].thumbnail_url.as_deref(),
-            Some("https://img.example/hq.jpg")
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
         );
     }
 
@@ -912,7 +952,7 @@ mod tests {
                     "id": "xyz98765432",
                     "title": "With Duration String",
                     "duration_string": "12:34",
-                    "thumbnail": "https://img.example/single.jpg"
+                    "thumbnail": "https://img.example/untrusted.jpg"
                 }
             ]
         }"#;
@@ -932,9 +972,10 @@ mod tests {
         assert_eq!(parsed[1].id, "xyz98765432");
         assert_eq!(parsed[1].channel_title, "Canal desconhecido");
         assert_eq!(parsed[1].duration.as_deref(), Some("12:34"));
+        // Untrusted thumbnail host must safely fall back to canonical YouTube CDN URL.
         assert_eq!(
             parsed[1].thumbnail_url.as_deref(),
-            Some("https://img.example/single.jpg")
+            Some("https://i.ytimg.com/vi/xyz98765432/hqdefault.jpg")
         );
 
         assert!(matches!(

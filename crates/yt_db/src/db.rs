@@ -38,8 +38,20 @@ impl Database {
     }
 
     pub async fn connect_file(path: impl AsRef<Path>) -> DbResult<Self> {
+        let path_ref = path.as_ref();
+        #[cfg(unix)]
+        if let Some(parent) = path_ref.parent() {
+            if !parent.as_os_str().is_empty() && parent != std::env::temp_dir() {
+                use std::os::unix::fs::PermissionsExt;
+                if parent.is_dir() {
+                    let _ =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
+            }
+        }
+
         let options = SqliteConnectOptions::new()
-            .filename(path.as_ref())
+            .filename(path_ref)
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal);
@@ -49,7 +61,12 @@ impl Database {
             .connect_with(options)
             .await?;
 
-        Self::from_pool(pool).await
+        let db = Self::from_pool(pool).await?;
+
+        #[cfg(unix)]
+        restrict_sqlite_file_permissions(path_ref);
+
+        Ok(db)
     }
 
     pub async fn connect_in_memory() -> DbResult<Self> {
@@ -121,6 +138,20 @@ impl Database {
 
     pub async fn close(&self) {
         self.pool.close().await;
+    }
+}
+
+#[cfg(unix)]
+fn restrict_sqlite_file_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let perms = std::fs::Permissions::from_mode(0o600);
+    let _ = std::fs::set_permissions(path, perms.clone());
+    let base = path.display();
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = std::path::PathBuf::from(format!("{base}{suffix}"));
+        if sidecar.exists() {
+            let _ = std::fs::set_permissions(&sidecar, perms.clone());
+        }
     }
 }
 

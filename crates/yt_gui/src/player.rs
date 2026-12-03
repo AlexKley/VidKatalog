@@ -46,10 +46,11 @@ pub struct VideoPlayer {
 
 impl VideoPlayer {
     pub fn start(stream_url: &str) -> Result<Self, String> {
+        let safe_url = yt_core::validate_stream_url(stream_url).map_err(|err| err.to_string())?;
         ensure_gstreamer_initialized()?;
 
         let playbin = gst::ElementFactory::make("playbin")
-            .property("uri", stream_url)
+            .property("uri", safe_url)
             .build()
             .map_err(|err| format!("falha ao criar elemento playbin: {err}"))?;
 
@@ -86,17 +87,32 @@ impl VideoPlayer {
 
                     let width = frame.width();
                     let height = frame.height();
-                    let stride = frame.plane_stride()[0] as usize;
-                    let row_bytes = (width as usize) * 4;
+                    let stride_i32 = *frame.plane_stride().first().ok_or(gst::FlowError::Error)?;
+                    if stride_i32 < 0 {
+                        return Err(gst::FlowError::Error);
+                    }
+                    let stride = stride_i32 as usize;
+                    let row_bytes = (width as usize)
+                        .checked_mul(4)
+                        .ok_or(gst::FlowError::Error)?;
+                    if stride < row_bytes {
+                        return Err(gst::FlowError::Error);
+                    }
+                    let total_bytes = row_bytes
+                        .checked_mul(height as usize)
+                        .ok_or(gst::FlowError::Error)?;
                     let data = frame.plane_data(0).map_err(|_| gst::FlowError::Error)?;
 
-                    let mut pixels = Vec::with_capacity(row_bytes * height as usize);
+                    let mut pixels = Vec::with_capacity(total_bytes);
                     if stride == row_bytes {
-                        pixels.extend_from_slice(&data[..row_bytes * height as usize]);
+                        let slice = data.get(..total_bytes).ok_or(gst::FlowError::Error)?;
+                        pixels.extend_from_slice(slice);
                     } else {
                         for row in 0..height as usize {
-                            let start = row * stride;
-                            pixels.extend_from_slice(&data[start..start + row_bytes]);
+                            let start = row.checked_mul(stride).ok_or(gst::FlowError::Error)?;
+                            let end = start.checked_add(row_bytes).ok_or(gst::FlowError::Error)?;
+                            let row_slice = data.get(start..end).ok_or(gst::FlowError::Error)?;
+                            pixels.extend_from_slice(row_slice);
                         }
                     }
 

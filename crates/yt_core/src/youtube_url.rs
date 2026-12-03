@@ -33,6 +33,13 @@ pub fn extract_video_id(input: &str) -> CoreResult<String> {
         .or_else(|_| Url::parse(&format!("https://{trimmed}")))
         .map_err(|_| CoreError::InvalidYouTubeUrl(input.to_string()))?;
 
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(CoreError::InvalidYouTubeUrl(input.to_string()));
+    }
+
     let host = parsed
         .host_str()
         .map(str::to_ascii_lowercase)
@@ -54,6 +61,98 @@ pub fn extract_video_id(input: &str) -> CoreResult<String> {
         Some(id) if is_valid_video_id(&id) => Ok(id),
         _ => Err(CoreError::InvalidYouTubeUrl(input.to_string())),
     }
+}
+
+pub fn is_allowed_youtube_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Ok(parsed) = Url::parse(trimmed) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    host == "youtu.be" || host == "www.youtu.be" || is_youtube_host(&host)
+}
+
+pub fn is_allowed_thumbnail_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "i.ytimg.com" | "img.youtube.com" | "yt3.ggpht.com" | "yt3.googleusercontent.com"
+    ) || lower.ends_with(".ytimg.com")
+        || lower.ends_with(".ggpht.com")
+        || lower.ends_with(".googleusercontent.com")
+}
+
+pub fn validate_thumbnail_url(raw: &str) -> CoreResult<Url> {
+    let trimmed = raw.trim();
+    let parsed = Url::parse(trimmed).map_err(|_| CoreError::InvalidYouTubeUrl(raw.to_string()))?;
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::InvalidYouTubeUrl(raw.to_string()));
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(CoreError::InvalidYouTubeUrl(raw.to_string()));
+    };
+    if !is_allowed_thumbnail_host(host) {
+        return Err(CoreError::InvalidYouTubeUrl(raw.to_string()));
+    }
+    Ok(parsed)
+}
+
+pub fn validate_ai_base_url(raw: &str) -> CoreResult<Url> {
+    let trimmed = raw.trim();
+    let parsed = Url::parse(trimmed).map_err(|_| CoreError::AiError {
+        provider: "config".to_string(),
+        message: "URL base da API de IA inválida".to_string(),
+    })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "URL base da API de IA não pode conter credenciais embutidas".to_string(),
+        });
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "URL base da API de IA sem host válido".to_string(),
+        });
+    };
+    let lower_host = host.to_ascii_lowercase();
+    let is_loopback = matches!(
+        lower_host.as_str(),
+        "localhost" | "127.0.0.1" | "::1" | "[::1]"
+    );
+    match parsed.scheme() {
+        "https" => Ok(parsed),
+        "http" if is_loopback => Ok(parsed),
+        _ => Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "URL base da API de IA deve usar HTTPS (HTTP permitido apenas para localhost/127.0.0.1)".to_string(),
+        }),
+    }
+}
+
+pub fn validate_ai_model_name(raw: &str) -> CoreResult<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed.contains("..")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+    {
+        return Err(CoreError::AiError {
+            provider: "config".to_string(),
+            message: "nome do modelo de IA contém caracteres inválidos".to_string(),
+        });
+    }
+    Ok(trimmed)
 }
 
 fn is_youtube_host(host: &str) -> bool {

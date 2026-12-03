@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
 use crate::stream_resolver::resolve_yt_dlp_binary;
-use crate::youtube_url::is_valid_video_id;
+use crate::youtube_url::{canonical_video_url, is_valid_video_id};
+
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedSubtitles {
@@ -131,7 +134,8 @@ fn parse_clock_to_secs(raw: &str) -> Option<f64> {
             if s >= 60 {
                 return None;
             }
-            Some((m * 60 + s) as f64)
+            let total = m.checked_mul(60)?.checked_add(s)?;
+            Some(total as f64)
         }
         [hh, mm, ss] => {
             let h: u64 = hh.parse().ok()?;
@@ -140,24 +144,29 @@ fn parse_clock_to_secs(raw: &str) -> Option<f64> {
             if m >= 60 || s >= 60 {
                 return None;
             }
-            Some((h * 3600 + m * 60 + s) as f64)
+            let total = h
+                .checked_mul(3600)?
+                .checked_add(m.checked_mul(60)?)?
+                .checked_add(s)?;
+            Some(total as f64)
         }
         _ => None,
     }
 }
 
 pub async fn extract_youtube_subtitles(
-    video_url: &str,
+    _video_url: &str,
     video_id: &str,
 ) -> CoreResult<Option<ExtractedSubtitles>> {
     if !is_valid_video_id(video_id) {
         return Err(CoreError::InvalidVideoId(video_id.to_string()));
     }
 
+    let safe_url = canonical_video_url(video_id)?;
     let temp_dir = create_temp_work_dir("subs", video_id).await?;
     let output_template = temp_dir.join("%(id)s.%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
-    let url = video_url.trim();
+    let url = safe_url.as_str();
     let binary = resolve_yt_dlp_binary();
 
     // Multi-pass subtitle strategy:
@@ -177,6 +186,7 @@ pub async fn extract_youtube_subtitles(
             "vtt",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
         vec![
@@ -190,6 +200,7 @@ pub async fn extract_youtube_subtitles(
             "vtt",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
         vec![
@@ -205,6 +216,7 @@ pub async fn extract_youtube_subtitles(
             "vtt",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
     ];
@@ -274,17 +286,18 @@ pub async fn extract_youtube_subtitles(
 }
 
 pub async fn download_audio_for_transcription(
-    video_url: &str,
+    _video_url: &str,
     video_id: &str,
 ) -> CoreResult<PathBuf> {
     if !is_valid_video_id(video_id) {
         return Err(CoreError::InvalidVideoId(video_id.to_string()));
     }
 
+    let safe_url = canonical_video_url(video_id)?;
     let temp_dir = create_temp_work_dir("audio", video_id).await?;
     let output_template = temp_dir.join("%(id)s.%(ext)s");
     let output_arg = output_template.to_string_lossy().into_owned();
-    let url = video_url.trim();
+    let url = safe_url.as_str();
     let binary = resolve_yt_dlp_binary();
 
     let attempts: [Vec<&str>; 2] = [
@@ -295,6 +308,7 @@ pub async fn download_audio_for_transcription(
             "bestaudio[ext=m4a][filesize<24M]/bestaudio[filesize<24M]/worstaudio/bestaudio",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
         vec![
@@ -306,6 +320,7 @@ pub async fn download_audio_for_transcription(
             "bestaudio[ext=m4a][filesize<24M]/bestaudio[filesize<24M]/worstaudio/bestaudio",
             "-o",
             &output_arg,
+            "--",
             url,
         ],
     ];
@@ -401,16 +416,36 @@ fn extract_yt_dlp_error_line(stderr: &str) -> Option<String> {
 }
 
 async fn create_temp_work_dir(prefix: &str, video_id: &str) -> CoreResult<PathBuf> {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "vidkatalog_{prefix}_{video_id}_{}_{nanos}",
-        std::process::id()
-    ));
-    tokio::fs::create_dir_all(&dir).await?;
-    Ok(dir)
+    let base = std::env::temp_dir();
+    for _ in 0..16 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!(
+            "vidkatalog_{prefix}_{video_id}_{}_{nanos}_{seq}",
+            std::process::id()
+        ));
+
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    Err(CoreError::Io(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create unique temporary work directory",
+    )))
 }
 
 async fn find_best_vtt_file(dir: &Path) -> Option<(PathBuf, Option<String>)> {

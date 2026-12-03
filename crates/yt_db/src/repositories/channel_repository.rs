@@ -1,5 +1,5 @@
 use sqlx::SqlitePool;
-use yt_core::{Channel, NewChannel};
+use yt_core::{is_allowed_youtube_url, Channel, NewChannel};
 
 use crate::error::{DbError, DbResult};
 
@@ -40,12 +40,22 @@ impl ChannelRepository {
             ));
         }
 
-        let url = input
+        let url = match input
             .url
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        {
+            Some(raw) => {
+                if !is_allowed_youtube_url(raw) {
+                    return Err(DbError::InvalidInput(
+                        "channel url must be a valid HTTP/HTTPS YouTube URL".to_string(),
+                    ));
+                }
+                Some(raw.to_string())
+            }
+            None => None,
+        };
 
         let existing = sqlx::query_as::<_, ChannelRow>(
             r#"
