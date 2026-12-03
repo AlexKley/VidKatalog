@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use sqlx::SqlitePool;
-use yt_core::{NewVideo, UpdateVideo, Video, VideoFilter};
+use yt_core::{normalize_tag, NewVideo, UpdateVideo, Video, VideoFilter};
 
 use crate::error::{DbError, DbResult};
 
@@ -31,6 +33,7 @@ impl From<VideoRow> for Video {
             is_favorite: row.is_favorite,
             folder_id: row.folder_id,
             notes: row.notes,
+            tags: Vec::new(),
             created_at: row.created_at.unwrap_or_default(),
         }
     }
@@ -77,7 +80,28 @@ impl VideoRepository {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(row.into())
+        let mut video: Video = row.into();
+        if let Some(ref notes) = video.notes {
+            if !notes.trim().is_empty() {
+                sqlx::query(
+                    r#"
+                    INSERT INTO video_notes (video_id, content, updated_at)
+                    VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                    ON CONFLICT(video_id) DO UPDATE SET
+                        content = excluded.content,
+                        updated_at = CURRENT_TIMESTAMP
+                    "#,
+                )
+                .bind(&video.id)
+                .bind(notes)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        if !input.tags.is_empty() {
+            video = self.add_tags(&video.id, &input.tags).await?;
+        }
+        Ok(video)
     }
 
     pub async fn get_by_id(&self, id: &str) -> DbResult<Option<Video>> {
@@ -94,7 +118,14 @@ impl VideoRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(Into::into))
+        match row {
+            Some(row) => {
+                let mut video: Video = row.into();
+                video.tags = self.load_tags_for_video(&video.id).await?;
+                Ok(Some(video))
+            }
+            None => Ok(None),
+        }
     }
 
     pub async fn list(&self, filter: VideoFilter) -> DbResult<Vec<Video>> {
@@ -157,7 +188,8 @@ impl VideoRepository {
             }
         };
 
-        Ok(rows.into_iter().map(Into::into).collect())
+        let videos: Vec<Video> = rows.into_iter().map(Into::into).collect();
+        self.attach_tags(videos).await
     }
 
     pub async fn search(&self, query: &str) -> DbResult<Vec<Video>> {
@@ -172,6 +204,13 @@ impl VideoRepository {
             .replace('_', "\\_");
         let pattern = format!("%{escaped}%");
 
+        let tag_needle = trimmed.trim_start_matches('#');
+        let escaped_tag = tag_needle
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let tag_pattern = format!("%{escaped_tag}%");
+
         let rows = sqlx::query_as::<_, VideoRow>(
             r#"
             SELECT
@@ -181,14 +220,23 @@ impl VideoRepository {
             WHERE title LIKE ?1 ESCAPE '\'
                OR channel_title LIKE ?1 ESCAPE '\'
                OR COALESCE(notes, '') LIKE ?1 ESCAPE '\'
+               OR EXISTS (
+                    SELECT 1
+                    FROM video_tags vt
+                    INNER JOIN tags t ON t.id = vt.tag_id
+                    WHERE vt.video_id = videos.id
+                      AND t.name LIKE ?2 ESCAPE '\'
+               )
             ORDER BY created_at DESC, id ASC
             "#,
         )
         .bind(pattern)
+        .bind(tag_pattern)
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(rows.into_iter().map(Into::into).collect())
+        let videos: Vec<Video> = rows.into_iter().map(Into::into).collect();
+        self.attach_tags(videos).await
     }
 
     pub async fn update(&self, id: &str, input: UpdateVideo) -> DbResult<Video> {
@@ -242,7 +290,9 @@ impl VideoRepository {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(row.into())
+        let mut video: Video = row.into();
+        video.tags = existing.tags;
+        Ok(video)
     }
 
     pub async fn set_favorite(&self, id: &str, is_favorite: bool) -> DbResult<Video> {
@@ -275,7 +325,9 @@ impl VideoRepository {
             identifier: id.to_string(),
         })?;
 
-        Ok(row.into())
+        let mut video: Video = row.into();
+        video.tags = self.load_tags_for_video(&video.id).await?;
+        Ok(video)
     }
 
     pub async fn move_to_folder(&self, id: &str, folder_id: Option<i64>) -> DbResult<Video> {
@@ -290,14 +342,152 @@ impl VideoRepository {
     }
 
     pub async fn update_notes(&self, id: &str, notes: Option<String>) -> DbResult<Video> {
-        self.update(
-            id,
-            UpdateVideo {
-                notes: Some(notes),
-                ..Default::default()
-            },
+        let updated = self
+            .update(
+                id,
+                UpdateVideo {
+                    notes: Some(notes.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+
+        match notes.as_deref().filter(|text| !text.trim().is_empty()) {
+            Some(content) => {
+                sqlx::query(
+                    r#"
+                    INSERT INTO video_notes (video_id, content, updated_at)
+                    VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                    ON CONFLICT(video_id) DO UPDATE SET
+                        content = excluded.content,
+                        updated_at = CURRENT_TIMESTAMP
+                    "#,
+                )
+                .bind(id)
+                .bind(content)
+                .execute(&self.pool)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM video_notes WHERE video_id = ?1")
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        Ok(updated)
+    }
+
+    pub async fn get_notes_by_video_id(&self, id: &str) -> DbResult<Option<String>> {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT content FROM video_notes WHERE video_id = ?1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+        Ok(row.map(|(content,)| content))
+    }
+
+    pub async fn add_tags(&self, video_id: &str, raw_tags: &[String]) -> DbResult<Video> {
+        if self.get_by_id(video_id).await?.is_none() {
+            return Err(DbError::NotFound {
+                entity: "video",
+                identifier: video_id.to_string(),
+            });
+        }
+
+        let normalized: Vec<String> = raw_tags
+            .iter()
+            .filter_map(|tag| normalize_tag(tag))
+            .collect();
+
+        if normalized.is_empty() {
+            return Err(DbError::InvalidInput(
+                "at least one non-empty tag is required".to_string(),
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        for tag in normalized {
+            sqlx::query("INSERT OR IGNORE INTO tags (name) VALUES (?1)")
+                .bind(&tag)
+                .execute(&mut *tx)
+                .await?;
+
+            let (tag_id,): (i64,) = sqlx::query_as("SELECT id FROM tags WHERE name = ?1")
+                .bind(&tag)
+                .fetch_one(&mut *tx)
+                .await?;
+
+            sqlx::query("INSERT OR IGNORE INTO video_tags (video_id, tag_id) VALUES (?1, ?2)")
+                .bind(video_id)
+                .bind(tag_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+
+        self.get_by_id(video_id)
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "video",
+                identifier: video_id.to_string(),
+            })
+    }
+
+    pub async fn remove_tag(&self, video_id: &str, raw_tag: &str) -> DbResult<Video> {
+        if self.get_by_id(video_id).await?.is_none() {
+            return Err(DbError::NotFound {
+                entity: "video",
+                identifier: video_id.to_string(),
+            });
+        }
+
+        if let Some(tag) = normalize_tag(raw_tag) {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query(
+                r#"
+                DELETE FROM video_tags
+                WHERE video_id = ?1
+                  AND tag_id IN (SELECT id FROM tags WHERE name = ?2)
+                "#,
+            )
+            .bind(video_id)
+            .bind(&tag)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM video_tags)",
+            )
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+        }
+
+        self.get_by_id(video_id)
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "video",
+                identifier: video_id.to_string(),
+            })
+    }
+
+    pub async fn list_all_tags(&self) -> DbResult<Vec<(String, i64)>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            r#"
+            SELECT t.name, COUNT(vt.video_id) AS usage_count
+            FROM tags t
+            INNER JOIN video_tags vt ON vt.tag_id = t.id
+            GROUP BY t.id, t.name
+            ORDER BY usage_count DESC, t.name ASC
+            "#,
         )
-        .await
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
     }
 
     pub async fn delete(&self, id: &str) -> DbResult<bool> {
@@ -306,7 +496,63 @@ impl VideoRepository {
             .execute(&self.pool)
             .await?;
 
-        Ok(result.rows_affected() > 0)
+        if result.rows_affected() > 0 {
+            sqlx::query(
+                "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM video_tags)",
+            )
+            .execute(&self.pool)
+            .await?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    async fn load_tags_for_video(&self, video_id: &str) -> DbResult<Vec<String>> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            r#"
+            SELECT t.name
+            FROM tags t
+            INNER JOIN video_tags vt ON vt.tag_id = t.id
+            WHERE vt.video_id = ?1
+            ORDER BY t.name ASC
+            "#,
+        )
+        .bind(video_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|(name,)| name).collect())
+    }
+
+    async fn attach_tags(&self, mut videos: Vec<Video>) -> DbResult<Vec<Video>> {
+        if videos.is_empty() {
+            return Ok(videos);
+        }
+
+        let pairs: Vec<(String, String)> = sqlx::query_as(
+            r#"
+            SELECT vt.video_id, t.name
+            FROM video_tags vt
+            INNER JOIN tags t ON t.id = vt.tag_id
+            ORDER BY t.name ASC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        for (video_id, tag) in pairs {
+            map.entry(video_id).or_default().push(tag);
+        }
+
+        for video in &mut videos {
+            if let Some(tags) = map.remove(&video.id) {
+                video.tags = tags;
+            }
+        }
+
+        Ok(videos)
     }
 }
 
@@ -457,6 +703,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(noted.notes.as_deref(), Some("Rewatch at 05:20"));
+        assert_eq!(
+            videos
+                .get_notes_by_video_id("vid_edit")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Rewatch at 05:20")
+        );
 
         let patched = videos
             .update(
@@ -494,5 +748,43 @@ mod tests {
         assert!(videos.delete("vid_edit").await.unwrap());
         assert!(!videos.delete("vid_edit").await.unwrap());
         assert_eq!(videos.get_by_id("vid_edit").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn add_remove_search_and_cleanup_video_tags() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let videos = db.videos();
+
+        let mut v1 = sample_video("tag_vid_1", "Iced Layout Guide", "Rust UI");
+        v1.tags = vec!["#Rust".to_string(), "Design Systems".to_string()];
+        let created = videos.create(v1).await.unwrap();
+        assert_eq!(created.tags, vec!["design-systems", "rust"]);
+
+        let updated = videos
+            .add_tags("tag_vid_1", &["iced".to_string(), "RUST".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(updated.tags, vec!["design-systems", "iced", "rust"]);
+
+        let by_tag = videos.search("#iced").await.unwrap();
+        assert_eq!(by_tag.len(), 1);
+        assert_eq!(by_tag[0].id, "tag_vid_1");
+
+        let all_tags = videos.list_all_tags().await.unwrap();
+        assert_eq!(
+            all_tags,
+            vec![
+                ("design-systems".to_string(), 1),
+                ("iced".to_string(), 1),
+                ("rust".to_string(), 1),
+            ]
+        );
+
+        let after_remove = videos.remove_tag("tag_vid_1", "iced").await.unwrap();
+        assert_eq!(after_remove.tags, vec!["design-systems", "rust"]);
+        assert_eq!(videos.list_all_tags().await.unwrap().len(), 2);
+
+        videos.delete("tag_vid_1").await.unwrap();
+        assert!(videos.list_all_tags().await.unwrap().is_empty());
     }
 }

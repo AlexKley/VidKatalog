@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_FOLDER_ICON: &str = "folder";
@@ -66,6 +68,8 @@ pub struct Video {
     pub is_favorite: bool,
     pub folder_id: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub created_at: String,
 }
 
@@ -81,6 +85,8 @@ pub struct NewVideo {
     pub is_favorite: bool,
     pub folder_id: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl NewVideo {
@@ -101,8 +107,51 @@ impl NewVideo {
             is_favorite: false,
             folder_id: None,
             notes: None,
+            tags: Vec::new(),
         }
     }
+}
+
+pub fn normalize_tag(raw: &str) -> Option<String> {
+    let stripped = raw.trim().trim_start_matches('#').trim();
+    if stripped.is_empty() {
+        return None;
+    }
+
+    let mut normalized = String::with_capacity(stripped.len());
+    let mut last_was_dash = false;
+    for ch in stripped.chars() {
+        if ch.is_whitespace() {
+            if !last_was_dash && !normalized.is_empty() {
+                normalized.push('-');
+                last_was_dash = true;
+            }
+        } else {
+            for lower in ch.to_lowercase() {
+                normalized.push(lower);
+            }
+            last_was_dash = ch == '-';
+        }
+    }
+
+    let trimmed = normalized.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn parse_tags_input(raw: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    for piece in raw.split([',', ';']) {
+        if let Some(tag) = normalize_tag(piece) {
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+    }
+    tags
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,12 +166,307 @@ pub struct UpdateVideo {
     pub notes: Option<Option<String>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: i64,
+    pub name: String,
+    pub url: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewChannel {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+impl NewChannel {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: None,
+        }
+    }
+
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VideoFilter {
     All,
     Favorites,
     Unfiled,
     Folder(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YouTubeVideoMetadata {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub channel_title: String,
+    pub thumbnail_url: Option<String>,
+    pub duration: Option<String>,
+}
+
+impl YouTubeVideoMetadata {
+    pub fn into_new_video(
+        self,
+        folder_id: Option<i64>,
+        local_thumb_path: Option<String>,
+    ) -> NewVideo {
+        NewVideo {
+            id: self.id,
+            url: self.url,
+            title: self.title,
+            channel_title: self.channel_title,
+            thumbnail_url: self.thumbnail_url,
+            local_thumb_path,
+            duration: self.duration,
+            is_favorite: false,
+            folder_id,
+            notes: None,
+            tags: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AiProvider {
+    Gemini,
+    OpenAiCompatible,
+}
+
+impl AiProvider {
+    pub const ALL: [Self; 2] = [Self::Gemini, Self::OpenAiCompatible];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::OpenAiCompatible => "openai_compatible",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "gemini" | "google" => Self::Gemini,
+            _ => Self::OpenAiCompatible,
+        }
+    }
+
+    pub fn default_chat_model(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-2.5-flash",
+            Self::OpenAiCompatible => "gpt-4o-mini",
+        }
+    }
+
+    pub fn default_transcription_model(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini-2.5-flash",
+            Self::OpenAiCompatible => "whisper-1",
+        }
+    }
+
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Self::OpenAiCompatible => "https://api.openai.com/v1",
+        }
+    }
+}
+
+impl fmt::Display for AiProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::Gemini => "Gemini (Google AI)",
+            Self::OpenAiCompatible => "OpenAI / Compatível (Groq, Ollama...)",
+        };
+        f.write_str(label)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiApiKey {
+    pub id: i64,
+    pub name: String,
+    pub provider: AiProvider,
+    pub api_key: String,
+    pub model: String,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+    pub is_default: bool,
+    pub created_at: String,
+}
+
+impl AiApiKey {
+    pub fn masked_key(&self) -> String {
+        let chars: Vec<char> = self.api_key.chars().collect();
+        if chars.len() <= 8 {
+            return "••••".to_string();
+        }
+        let prefix: String = chars[..4].iter().collect();
+        let suffix: String = chars[chars.len() - 4..].iter().collect();
+        format!("{prefix}••••{suffix}")
+    }
+
+    pub fn effective_base_url(&self) -> &str {
+        self.base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| self.provider.default_base_url())
+    }
+
+    pub fn effective_transcription_model(&self) -> &str {
+        self.transcription_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or_else(|| match self.provider {
+                AiProvider::Gemini => self.model.as_str(),
+                AiProvider::OpenAiCompatible => self.provider.default_transcription_model(),
+            })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAiApiKey {
+    pub name: String,
+    pub provider: AiProvider,
+    pub api_key: String,
+    pub model: Option<String>,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+    pub is_default: bool,
+}
+
+impl NewAiApiKey {
+    pub fn new(name: impl Into<String>, provider: AiProvider, api_key: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            provider,
+            api_key: api_key.into(),
+            model: None,
+            transcription_model: None,
+            base_url: None,
+            is_default: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAiApiKey {
+    pub name: String,
+    pub provider: AiProvider,
+    /// When `None` or empty, keeps the existing stored API key unchanged.
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+    pub transcription_model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TranscriptSource {
+    YouTubeSubtitles,
+    AiTranscription,
+    Manual,
+}
+
+impl TranscriptSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::YouTubeSubtitles => "youtube_subtitles",
+            Self::AiTranscription => "ai_transcription",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "youtube_subtitles" => Self::YouTubeSubtitles,
+            "ai_transcription" => Self::AiTranscription,
+            _ => Self::Manual,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::YouTubeSubtitles => "Legenda do YouTube",
+            Self::AiTranscription => "Transcrito por IA",
+            Self::Manual => "Manual",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoTranscript {
+    pub video_id: String,
+    pub content: String,
+    pub source: TranscriptSource,
+    pub language: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+impl ChatRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "assistant" | "model" => Self::Assistant,
+            _ => Self::User,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub id: i64,
+    pub video_id: String,
+    pub role: ChatRole,
+    pub content: String,
+    pub provider_name: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewChatMessage {
+    pub video_id: String,
+    pub role: ChatRole,
+    pub content: String,
+    pub provider_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryExport {
+    pub app: String,
+    pub schema_version: u32,
+    pub exported_at_unix: u64,
+    pub catalogs: Vec<Folder>,
+    pub subscribed_channels: Vec<Channel>,
+    pub videos: Vec<Video>,
+    pub transcripts: Vec<VideoTranscript>,
+    pub chat_messages: Vec<ChatMessage>,
+}
+
+impl LibraryExport {
+    pub fn to_pretty_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
 }
 
 #[cfg(test)]
@@ -213,6 +557,7 @@ mod tests {
             is_favorite: true,
             folder_id: Some(7),
             notes: Some("Watch architecture section".to_string()),
+            tags: vec!["rust".to_string(), "iced".to_string()],
             created_at: "2026-11-27 12:05:00".to_string(),
         };
         let video_json = serde_json::to_string(&video).unwrap();
@@ -229,5 +574,20 @@ mod tests {
             let decoded: VideoFilter = serde_json::from_str(&json).unwrap();
             assert_eq!(decoded, filter);
         }
+    }
+
+    #[test]
+    fn normalizes_and_parses_tags() {
+        assert_eq!(
+            normalize_tag("  #Design Systems  ").as_deref(),
+            Some("design-systems")
+        );
+        assert_eq!(normalize_tag("RUST").as_deref(), Some("rust"));
+        assert_eq!(normalize_tag("   ###  "), None);
+
+        assert_eq!(
+            parse_tags_input("#Rust, Design Systems; rust, #iced"),
+            vec!["rust", "design-systems", "iced"]
+        );
     }
 }

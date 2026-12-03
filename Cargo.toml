@@ -12,11 +12,20 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+base64 = "0.22"
+dirs = "6"
+dotenvy = "0.15"
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+gstreamer-video = "0.23"
+iced = { version = "0.14", features = ["tokio", "image"] }
+open = "5"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+url = "2"
 yt-core = { path = "crates/yt_core" }
 yt-db = { path = "crates/yt_db" }
-

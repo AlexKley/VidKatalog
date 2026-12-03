@@ -5,7 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dirs.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
+iced.workspace = true
+open.workspace = true
 tokio.workspace = true
 yt-core.workspace = true
 yt-db.workspace = true
-

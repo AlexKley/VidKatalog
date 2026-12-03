@@ -1,13 +1,17 @@
-use yt_core::VideoFilter;
-use yt_db::Database;
+mod app;
+mod components;
+mod message;
+mod player;
+mod state;
+mod theme;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let db = Database::connect_in_memory().await?;
-    let videos = db.videos().list(VideoFilter::All).await?;
-    println!(
-        "BeyondYouTube workspace initialized ({} videos loaded).",
-        videos.len()
-    );
-    Ok(())
+use app::App;
+
+pub fn main() -> iced::Result {
+    iced::application(App::boot, App::update, App::view)
+        .title(App::title)
+        .theme(App::theme)
+        .subscription(App::subscription)
+        .window_size((1280.0, 820.0))
+        .run()
 }
