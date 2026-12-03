@@ -2,9 +2,10 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use iced::widget::{
-    button, column, container, image, pick_list, row, scrollable, space, stack, text,
+    button, column, container, image, mouse_area, pick_list, row, scrollable, space, stack, text,
 };
 use iced::{Alignment, ContentFit, Element, Length};
+use yt_core::I18n;
 
 use crate::message::Message;
 use crate::state::{
@@ -18,6 +19,7 @@ const GRID_COLUMNS: usize = 3;
 const RESULT_THUMB_HEIGHT: f32 = 160.0;
 
 pub struct YouTubeSearchProps<'a> {
+    pub i18n: &'a I18n,
     pub query: &'a str,
     pub max_results: u8,
     pub selected_language: SearchLanguage,
@@ -33,8 +35,9 @@ pub struct YouTubeSearchProps<'a> {
 }
 
 pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
     let back_btn = button(
-        text("← Voltar para Biblioteca")
+        text(i18n.t("search.back_to_library"))
             .size(TEXT_META)
             .shaping(text::Shaping::Advanced),
     )
@@ -49,7 +52,9 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
         .count();
 
     let language_picker = row![
-        text("Idioma:").size(TEXT_META).color(theme::TEXT_SECONDARY),
+        text(i18n.t("search.language"))
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
         pick_list(
             &SearchLanguage::ALL[..],
             Some(props.selected_language),
@@ -66,7 +71,7 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
     let target_catalog_label = props.selected_save_catalog.label.clone();
 
     let target_picker = row![
-        text("Catálogo de destino:")
+        text(i18n.t("search.target_catalog"))
             .size(TEXT_META)
             .color(theme::TEXT_SECONDARY),
         pick_list(
@@ -83,11 +88,15 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let save_all_label = if props.is_saving_all {
-        "Salvando busca...".to_string()
+        i18n.t("search.saving_all").to_string()
     } else if unsaved_count == 0 && !props.results.is_empty() {
-        "✓ Todos salvos".to_string()
+        i18n.t("search.all_saved").to_string()
     } else {
-        format!("+ Salvar Busca ({unsaved_count}) no Catálogo")
+        format!(
+            "{} ({unsaved_count}) {}",
+            i18n.t("search.save_all"),
+            i18n.t("search.in_catalog")
+        )
     };
 
     let save_all_btn = button(
@@ -113,16 +122,25 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
     .padding([4, 10])
     .style(theme::pill_neutral_style);
 
-    let header = column![
-        text(format!(
-            "Busca Integrada / YouTube Data API v3 • Limite de {} vídeos por busca (máx. da API: 50/página)",
+    let mode_subtitle = if props.has_api_key {
+        format!(
+            "Busca Integrada / YouTube Data API v3 • Limite de {} vídeos por busca",
             props.max_results
-        ))
-        .size(TEXT_META)
-        .color(theme::TEXT_SECONDARY),
+        )
+    } else {
+        format!(
+            "Busca Integrada / Modo sem chave (yt-dlp) • Limite de {} vídeos • Opcional: configure API Key em ⚙ Configurações",
+            props.max_results
+        )
+    };
+
+    let header = column![
+        text(mode_subtitle)
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
         row![
             back_btn,
-            text("Buscar no YouTube")
+            text(i18n.t("search.title"))
                 .size(TEXT_TITLE + 4.0)
                 .color(theme::TEXT_PRIMARY),
             count_pill,
@@ -133,14 +151,10 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .width(Length::Fill),
         container(
-            row![
-                target_picker,
-                space::horizontal(),
-                save_all_btn,
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
+            row![target_picker, space::horizontal(), save_all_btn,]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
         )
         .padding([SPACE_SM, SPACE_MD])
         .width(Length::Fill)
@@ -149,23 +163,22 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
     .spacing(SPACE_SM)
     .width(Length::Fill);
 
-    let body: Element<'a, Message> = if !props.has_api_key {
+    let body: Element<'a, Message> = if props.is_searching {
         status_panel(
-            "YOUTUBE_API_KEY não configurada",
-            "Defina YOUTUBE_API_KEY no arquivo .env na raiz do projeto para pesquisar no YouTube. Você ainda pode importar links diretos via '+ Adicionar URL' (usando fallback oEmbed).",
-        )
-    } else if props.is_searching {
-        status_panel(
-            "Buscando no YouTube...",
-            "Consultando YouTube Data API v3 e baixando thumbnails para visualização rápida.",
+            i18n.t("search.searching_title"),
+            if props.has_api_key {
+                "Consultando YouTube Data API v3 e baixando thumbnails para visualização rápida."
+            } else {
+                "Buscando no YouTube via yt-dlp (sem necessidade de chave) e baixando thumbnails..."
+            },
         )
     } else if props.results.is_empty() {
         let subtitle = if props.query.trim().is_empty() {
-            "Digite o tema ou canal na barra superior (modo YouTube), escolha o idioma desejado e pressione Enter."
+            i18n.t("search.empty_hint")
         } else {
-            "Nenhum vídeo encontrado para essa busca. Tente outros termos ou altere o filtro de idioma."
+            i18n.t("search.no_results")
         };
-        status_panel("Pesquise vídeos sem sair do BeyondYouTube", subtitle)
+        status_panel(i18n.t("search.empty_title"), subtitle)
     } else {
         let mut rows = column![].spacing(SPACE_MD).width(Length::Fill);
         for chunk in props.results.chunks(GRID_COLUMNS) {
@@ -175,6 +188,7 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
                 let is_saving =
                     props.is_saving_all || props.saving_video_ids.contains(&item.metadata.id);
                 grid_row = grid_row.push(result_card(
+                    i18n,
                     item,
                     &target_catalog_label,
                     is_saved,
@@ -229,6 +243,7 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
 }
 
 fn result_card<'a>(
+    i18n: &'a I18n,
     item: &'a YouTubeSearchItem,
     target_catalog_label: &str,
     is_saved: bool,
@@ -267,7 +282,7 @@ fn result_card<'a>(
         .into(),
     };
 
-    let thumb: Element<'a, Message> = if let Some(duration) = meta.duration.as_deref() {
+    let thumb_visual: Element<'a, Message> = if let Some(duration) = meta.duration.as_deref() {
         let badge = container(
             container(text(duration).size(11.0).color(theme::TEXT_PRIMARY))
                 .padding([2, 6])
@@ -287,10 +302,19 @@ fn result_card<'a>(
         thumb_base
     };
 
+    let play_msg = if is_saved {
+        Message::PlayVideo(meta.id.clone())
+    } else {
+        Message::PreviewYouTubeResult(item.clone())
+    };
+    let thumb = mouse_area(thumb_visual)
+        .on_press(play_msg.clone())
+        .interaction(iced::mouse::Interaction::Pointer);
+
     let primary_action: Element<'a, Message> = if is_saved {
         row![
             container(
-                text("✓ Salvo")
+                text(i18n.t("search.saved"))
                     .size(TEXT_META)
                     .color(theme::STATUS_OK)
                     .shaping(text::Shaping::Advanced)
@@ -298,12 +322,13 @@ fn result_card<'a>(
             .padding([5, 10])
             .style(theme::pill_ok_style),
             button(
-                text("▶ Assistir")
+                text(i18n.t("search.preview"))
                     .size(TEXT_META)
                     .shaping(text::Shaping::Advanced)
             )
             .on_press(Message::PlayVideo(meta.id.clone()))
             .padding([5, 10])
+            .width(Length::Fill)
             .style(theme::primary_button_style),
         ]
         .spacing(SPACE_XS)
@@ -311,16 +336,32 @@ fn result_card<'a>(
         .into()
     } else {
         let save_label = if is_saving {
-            "Salvando...".to_string()
+            i18n.t("workspace.saving").to_string()
         } else {
-            format!("+ Salvar em {}", truncate_text(target_catalog_label, 14))
+            format!(
+                "{} {}",
+                i18n.t("search.save_to"),
+                truncate_text(target_catalog_label, 12)
+            )
         };
-        button(text(save_label).size(TEXT_META))
-            .on_press_maybe((!is_saving).then(|| Message::SaveYouTubeResult(item.clone())))
-            .padding([6, 12])
-            .width(Length::Fill)
-            .style(theme::primary_button_style)
-            .into()
+        row![
+            button(
+                text(i18n.t("search.preview"))
+                    .size(TEXT_META)
+                    .shaping(text::Shaping::Advanced)
+            )
+            .on_press(play_msg)
+            .padding([6, 10])
+            .style(theme::secondary_button_style),
+            button(text(save_label).size(TEXT_META))
+                .on_press_maybe((!is_saving).then(|| Message::SaveYouTubeResult(item.clone())))
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(theme::primary_button_style),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill)
+        .into()
     };
 
     let open_browser_btn = button(text("↗").size(TEXT_BODY).shaping(text::Shaping::Advanced))

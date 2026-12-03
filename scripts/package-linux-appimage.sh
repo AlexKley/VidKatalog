@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+ARCH="${ARCH:-x86_64}"
+DIST_DIR="$ROOT_DIR/dist"
+BUILD_DIR="$ROOT_DIR/target/appimage"
+APPDIR="$BUILD_DIR/BeyondYouTube.AppDir"
+OUT_APPIMAGE="$DIST_DIR/BeyondYouTube-${VERSION}-${ARCH}.AppImage"
+
+echo "==> Packaging BeyondYouTube v${VERSION} (${ARCH} AppImage)"
+
+if [[ "${SKIP_CARGO_BUILD:-0}" != "1" ]]; then
+  echo "==> Building release binary (yt-gui)..."
+  cargo build --release -p yt-gui -j 4
+fi
+
+BIN_PATH="$ROOT_DIR/target/release/yt-gui"
+if [[ ! -f "$BIN_PATH" ]]; then
+  echo "ERROR: release binary not found at $BIN_PATH" >&2
+  exit 1
+fi
+
+rm -rf "$APPDIR"
+mkdir -p \
+  "$APPDIR/usr/bin" \
+  "$APPDIR/usr/share/applications" \
+  "$APPDIR/usr/share/beyond-youtube/locales" \
+  "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
+  "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+  "$DIST_DIR"
+
+if [[ -d "$ROOT_DIR/locales" ]]; then
+  cp "$ROOT_DIR"/locales/*.json "$APPDIR/usr/share/beyond-youtube/locales/"
+fi
+
+cp "$BIN_PATH" "$APPDIR/usr/bin/yt-gui"
+chmod +x "$APPDIR/usr/bin/yt-gui"
+strip --strip-unneeded "$APPDIR/usr/bin/yt-gui" 2>/dev/null || true
+
+# Bundle local yt-dlp if installed so the AppImage works out of the box
+if [[ -x "${HOME}/.local/bin/yt-dlp" ]]; then
+  cp "${HOME}/.local/bin/yt-dlp" "$APPDIR/usr/bin/yt-dlp"
+  chmod +x "$APPDIR/usr/bin/yt-dlp"
+elif command -v yt-dlp >/dev/null 2>&1; then
+  cp "$(command -v yt-dlp)" "$APPDIR/usr/bin/yt-dlp"
+  chmod +x "$APPDIR/usr/bin/yt-dlp"
+fi
+
+cp "$ROOT_DIR/assets/beyond-youtube.desktop" "$APPDIR/beyond-youtube.desktop"
+cp "$ROOT_DIR/assets/beyond-youtube.desktop" "$APPDIR/usr/share/applications/beyond-youtube.desktop"
+cp "$ROOT_DIR/assets/beyond-youtube.png" "$APPDIR/beyond-youtube.png"
+cp "$ROOT_DIR/assets/beyond-youtube.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/beyond-youtube.png"
+cp "$ROOT_DIR/assets/beyond-youtube.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/beyond-youtube.svg"
+ln -sf "beyond-youtube.png" "$APPDIR/.DirIcon"
+
+cat > "$APPDIR/AppRun" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "${0}")")"
+export PATH="${HOME}/.local/bin:${HERE}/usr/bin:${PATH}"
+exec "${HERE}/usr/bin/yt-gui" "$@"
+EOF
+chmod +x "$APPDIR/AppRun"
+
+APPIMAGETOOL="${APPIMAGETOOL:-}"
+if [[ -z "$APPIMAGETOOL" ]]; then
+  if command -v appimagetool >/dev/null 2>&1; then
+    APPIMAGETOOL="$(command -v appimagetool)"
+  else
+    APPIMAGETOOL="$BUILD_DIR/appimagetool-${ARCH}.AppImage"
+    if [[ ! -x "$APPIMAGETOOL" ]]; then
+      echo "==> Downloading appimagetool (${ARCH})..."
+      curl -fSL \
+        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage" \
+        -o "$APPIMAGETOOL"
+      chmod +x "$APPIMAGETOOL"
+    fi
+    # Bypass binfmt_misc AppImageLauncher interception on temporary appimagetool binary
+    dd if=/dev/zero bs=1 count=3 seek=8 conv=notrunc of="$APPIMAGETOOL" 2>/dev/null || true
+  fi
+fi
+
+RUNTIME_FILE="${APPIMAGE_RUNTIME_FILE:-$BUILD_DIR/runtime-${ARCH}}"
+if [[ ! -f "$RUNTIME_FILE" ]]; then
+  echo "==> Downloading AppImage type2 runtime (${ARCH})..."
+  curl -fSL \
+    "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${ARCH}" \
+    -o "$RUNTIME_FILE"
+fi
+
+echo "==> Generating $OUT_APPIMAGE ..."
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run --runtime-file "$RUNTIME_FILE" "$APPDIR" "$OUT_APPIMAGE"
+chmod +x "$OUT_APPIMAGE"
+
+echo "==> Done! AppImage created at: $OUT_APPIMAGE"
+ls -lh "$OUT_APPIMAGE"
+

@@ -2,7 +2,7 @@ use iced::widget::{
     button, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
 use iced::{Alignment, Element, Length};
-use yt_core::VideoFilter;
+use yt_core::{I18n, VideoFilter};
 
 use crate::app::{new_channel_input_id, new_folder_input_id};
 use crate::message::Message;
@@ -10,6 +10,7 @@ use crate::state::{truncate_text, ChannelListItem, FolderOption, FolderTreeItem}
 use crate::theme::{self, SIDEBAR_WIDTH, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META};
 
 pub struct SidebarProps<'a> {
+    pub i18n: &'a I18n,
     pub active_filter: VideoFilter,
     pub active_channel: Option<&'a str>,
     pub total_videos: usize,
@@ -27,12 +28,15 @@ pub struct SidebarProps<'a> {
 }
 
 pub fn view<'a>(props: SidebarProps<'a>) -> Element<'a, Message> {
-    let filters_header = text("BIBLIOTECA").size(11.0).color(theme::TEXT_SECONDARY);
+    let i18n = props.i18n;
+    let filters_header = text(i18n.t("sidebar.library"))
+        .size(11.0)
+        .color(theme::TEXT_SECONDARY);
     let no_channel = props.active_channel.is_none();
 
     let filter_all = nav_filter_row(
         "▣",
-        "Todos os Vídeos",
+        i18n.t("sidebar.all_videos"),
         props.total_videos,
         no_channel && props.active_filter == VideoFilter::All,
         false,
@@ -40,7 +44,7 @@ pub fn view<'a>(props: SidebarProps<'a>) -> Element<'a, Message> {
     );
     let filter_favorites = nav_filter_row(
         "★",
-        "Favoritos",
+        i18n.t("sidebar.favorites"),
         props.favorites_count,
         no_channel && props.active_filter == VideoFilter::Favorites,
         true,
@@ -48,7 +52,7 @@ pub fn view<'a>(props: SidebarProps<'a>) -> Element<'a, Message> {
     );
     let filter_unfiled = nav_filter_row(
         "◫",
-        "Sem Catálogo",
+        i18n.t("sidebar.unfiled"),
         props.unfiled_count,
         no_channel && props.active_filter == VideoFilter::Unfiled,
         false,
@@ -56,9 +60,11 @@ pub fn view<'a>(props: SidebarProps<'a>) -> Element<'a, Message> {
     );
 
     let catalog_header = row![
-        text("CATÁLOGO").size(11.0).color(theme::TEXT_SECONDARY),
+        text(i18n.t("sidebar.catalog"))
+            .size(11.0)
+            .color(theme::TEXT_SECONDARY),
         space::horizontal(),
-        button(text("+ Novo").size(TEXT_META))
+        button(text(i18n.t("sidebar.new")).size(TEXT_META))
             .on_press(Message::ToggleNewFolderForm { parent_id: None })
             .padding([3, 8])
             .style(theme::secondary_button_style),

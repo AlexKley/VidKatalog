@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=BeyondYouTube
+Comment=Organizador local e player integrado para vídeos do YouTube
+Exec=yt-gui
+Icon=beyond-youtube
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=yt-gui
+

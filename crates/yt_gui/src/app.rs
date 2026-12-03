@@ -7,11 +7,12 @@ use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
 use yt_core::{
     active_subtitle_at, default_downloads_dir, download_audio_for_transcription,
-    download_video_locally, extract_youtube_subtitles, parse_tags_input, parse_transcript_cues,
-    resolve_stream_url, AiApiKey, AiClient, AiProvider, Channel, ChatMessage, ChatRole,
-    DownloadQuality, Folder, NewAiApiKey, NewChannel, NewChatMessage, NewFolder, SubtitleCue,
-    ThumbnailCache, TranscriptSource, UpdateAiApiKey, Video, VideoFilter, VideoTranscript,
-    YouTubeClient,
+    download_video_locally, ensure_user_locales_dir_with_template, extract_youtube_subtitles,
+    load_saved_youtube_api_key, parse_tags_input, parse_transcript_cues, resolve_stream_url,
+    save_youtube_api_key, user_locales_dir, AiApiKey, AiClient, AiProvider, Channel, ChatMessage,
+    ChatRole, DownloadQuality, Folder, I18n, NewAiApiKey, NewChannel, NewChatMessage, NewFolder,
+    SubtitleCue, ThumbnailCache, TranscriptSource, UpdateAiApiKey, Video, VideoFilter,
+    VideoTranscript, YouTubeClient,
 };
 use yt_db::Database;
 
@@ -29,7 +30,7 @@ use crate::theme;
 const APP_DATA_DIR: &str = "beyond-youtube";
 const DB_FILE_NAME: &str = "library.db";
 const PLAYER_TICK_MS: u64 = 33;
-const YOUTUBE_SEARCH_LIMIT: u8 = 20;
+const YOUTUBE_SEARCH_LIMIT: u8 = 21;
 
 pub fn search_input_id() -> Id {
     Id::new("search-input")
@@ -65,6 +66,8 @@ pub fn chat_input_id() -> Id {
 
 struct ActivePlayback {
     video_id: String,
+    preview_item: Option<YouTubeSearchItem>,
+    preview_video: Option<Video>,
     player: Option<VideoPlayer>,
     frame: Option<image::Handle>,
     is_loading: bool,
@@ -114,14 +117,20 @@ enum ActiveModal {
         completed_size_bytes: Option<u64>,
         error: Option<String>,
     },
+    YouTubeApiKey {
+        key_input: String,
+    },
+    Language,
+    Help,
 }
 
 pub struct App {
     db: Option<Database>,
-    db_display_path: String,
+    i18n: I18n,
     has_youtube_api_key: bool,
     last_download_dir: String,
     is_exporting_json: bool,
+    settings_menu_open: bool,
     folders: Vec<Folder>,
     channels: Vec<Channel>,
     ai_keys: Vec<AiApiKey>,
@@ -156,13 +165,15 @@ pub struct App {
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
         let has_youtube_api_key = YouTubeClient::from_env().has_api_key();
+        let i18n = I18n::load();
         let last_download_dir = default_downloads_dir().to_string_lossy().into_owned();
         let app = Self {
             db: None,
-            db_display_path: "Conectando...".to_string(),
+            i18n,
             has_youtube_api_key,
             last_download_dir,
             is_exporting_json: false,
+            settings_menu_open: false,
             folders: Vec::new(),
             channels: Vec::new(),
             ai_keys: Vec::new(),
@@ -202,12 +213,17 @@ impl App {
 
     pub fn title(&self) -> String {
         if let Some(playback) = &self.active_playback {
-            if let Some(video) = self.videos.iter().find(|v| v.id == playback.video_id) {
+            if let Some(video) = self
+                .videos
+                .iter()
+                .find(|v| v.id == playback.video_id)
+                .or(playback.preview_video.as_ref())
+            {
                 return format!("BeyondYouTube — ▶ {}", video.title);
             }
         }
         if self.search_mode == SearchMode::YouTube {
-            return "BeyondYouTube — Buscar no YouTube".to_string();
+            return format!("BeyondYouTube — {}", self.i18n.t("search.title"));
         }
         let section = active_section_title(
             &self.folders,
@@ -259,7 +275,6 @@ impl App {
         match message {
             Message::DatabaseReady(Ok(loaded)) => {
                 self.db = Some(loaded.db);
-                self.db_display_path = loaded.db_display_path;
                 self.folders = loaded.snapshot.folders;
                 self.videos = loaded.snapshot.videos;
                 self.channels = loaded.snapshot.channels;
@@ -268,7 +283,6 @@ impl App {
                 Task::none()
             }
             Message::DatabaseReady(Err(err)) => {
-                self.db_display_path = "Erro ao abrir banco".to_string();
                 self.set_error(format!("Falha ao inicializar SQLite: {err}"));
                 Task::none()
             }
@@ -407,11 +421,85 @@ impl App {
                     |(video_id, result)| Message::YouTubeResultSaved { video_id, result },
                 )
             }
+            Message::PreviewYouTubeResult(item) => {
+                let video_id = item.metadata.id.clone();
+                if self.videos.iter().any(|v| v.id == video_id) {
+                    return self.update(Message::PlayVideo(video_id));
+                }
+
+                let url = item.metadata.url.clone();
+                let preview_video = Video {
+                    id: video_id.clone(),
+                    url: url.clone(),
+                    title: item.metadata.title.clone(),
+                    channel_title: item.metadata.channel_title.clone(),
+                    thumbnail_url: item.metadata.thumbnail_url.clone(),
+                    local_thumb_path: item.cached_thumb_path.clone(),
+                    duration: item.metadata.duration.clone(),
+                    is_favorite: false,
+                    folder_id: None,
+                    notes: None,
+                    tags: Vec::new(),
+                    created_at: String::new(),
+                };
+
+                self.editing_tags_video_id = None;
+                self.tag_input.clear();
+                self.active_playback = Some(ActivePlayback {
+                    video_id: video_id.clone(),
+                    preview_item: Some(item),
+                    preview_video: Some(preview_video),
+                    player: None,
+                    frame: None,
+                    is_loading: true,
+                    is_fullscreen: false,
+                    show_notes_panel: false,
+                    side_panel_tab: SidePanelTab::Notes,
+                    notes_content: text_editor::Content::new(),
+                    notes_dirty: false,
+                    transcript: None,
+                    subtitle_cues: Vec::new(),
+                    show_subtitles: false,
+                    is_transcribing: false,
+                    transcript_error: None,
+                    chat_history: Vec::new(),
+                    chat_input: String::new(),
+                    is_chat_loading: false,
+                    chat_error: None,
+                    error: None,
+                });
+
+                Task::perform(
+                    async move {
+                        let result = resolve_stream_url(&url)
+                            .await
+                            .map_err(|err| err.to_string());
+                        (video_id, result)
+                    },
+                    |(video_id, result)| Message::StreamResolved { video_id, result },
+                )
+            }
+            Message::SavePreviewVideoToLibrary => {
+                let Some(item) = self
+                    .active_playback
+                    .as_ref()
+                    .and_then(|playback| playback.preview_item.clone())
+                else {
+                    return Task::none();
+                };
+                self.update(Message::SaveYouTubeResult(item))
+            }
             Message::YouTubeResultSaved { video_id, result } => {
                 self.saving_youtube_ids.remove(&video_id);
                 match result {
                     Ok(video) => {
                         let title = video.title.clone();
+                        if let Some(playback) = self.active_playback.as_mut() {
+                            if playback.video_id == video.id {
+                                playback.preview_item = None;
+                                playback.preview_video = None;
+                            }
+                        }
                         self.videos.insert(0, video);
                         self.set_info(format!("Vídeo \"{title}\" salvo no catálogo."));
                     }
@@ -634,6 +722,7 @@ impl App {
                 )
             }
             Message::OpenAiKeysModal => {
+                self.settings_menu_open = false;
                 self.active_modal = Some(ActiveModal::AiKeys {
                     editing_key_id: None,
                     name_input: String::new(),
@@ -999,6 +1088,7 @@ impl App {
                 Message::ExternalOpenFinished,
             ),
             Message::ExportLibraryJson => {
+                self.settings_menu_open = false;
                 if self.is_exporting_json {
                     return Task::none();
                 }
@@ -1027,6 +1117,95 @@ impl App {
             Message::LibraryJsonExported(Err(err)) => {
                 self.is_exporting_json = false;
                 self.set_error(format!("Falha ao exportar JSON: {err}"));
+                Task::none()
+            }
+            Message::ToggleSettingsMenu => {
+                self.settings_menu_open = !self.settings_menu_open;
+                Task::none()
+            }
+            Message::CloseSettingsMenu => {
+                self.settings_menu_open = false;
+                Task::none()
+            }
+            Message::OpenLanguageModal => {
+                self.settings_menu_open = false;
+                self.active_modal = Some(ActiveModal::Language);
+                Task::none()
+            }
+            Message::SelectAppLocale(option) => {
+                if self.i18n.set_locale(&option.code) {
+                    self.set_info(format!("Idioma alterado para {}.", option.label));
+                }
+                Task::none()
+            }
+            Message::ReloadLocales => {
+                let current = self.i18n.active_code().to_string();
+                self.i18n = I18n::load();
+                let _ = self.i18n.set_locale(&current);
+                let count = self.i18n.available_locales().len();
+                self.set_info(format!("{count} idiomas carregados."));
+                Task::none()
+            }
+            Message::OpenLocalesFolder => {
+                let dir_result = ensure_user_locales_dir_with_template();
+                match dir_result {
+                    Ok(dir) => {
+                        let path_str = dir.to_string_lossy().into_owned();
+                        self.update(Message::OpenLocalPath(path_str))
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Erro ao criar pasta de idiomas: {err}"));
+                        Task::none()
+                    }
+                }
+            }
+            Message::OpenYouTubeApiKeyModal => {
+                self.settings_menu_open = false;
+                self.active_modal = Some(ActiveModal::YouTubeApiKey {
+                    key_input: load_saved_youtube_api_key().unwrap_or_default(),
+                });
+                Task::none()
+            }
+            Message::YouTubeApiKeyInputChanged(value) => {
+                if let Some(ActiveModal::YouTubeApiKey { key_input }) = &mut self.active_modal {
+                    *key_input = value;
+                }
+                Task::none()
+            }
+            Message::SaveYouTubeApiKey => {
+                let Some(ActiveModal::YouTubeApiKey { key_input }) = self.active_modal.take()
+                else {
+                    return Task::none();
+                };
+                match save_youtube_api_key(Some(&key_input)) {
+                    Ok(()) => {
+                        self.has_youtube_api_key = YouTubeClient::from_env().has_api_key();
+                        self.set_info("Chave API do YouTube salva com sucesso.");
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Erro ao salvar chave API do YouTube: {err}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::ClearYouTubeApiKey => {
+                self.active_modal = None;
+                match save_youtube_api_key(None) {
+                    Ok(()) => {
+                        self.has_youtube_api_key = YouTubeClient::from_env().has_api_key();
+                        self.set_info(
+                            "Chave API do YouTube removida (busca continuará via yt-dlp).",
+                        );
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Erro ao remover chave API do YouTube: {err}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenHelpModal => {
+                self.settings_menu_open = false;
+                self.active_modal = Some(ActiveModal::Help);
                 Task::none()
             }
             Message::CloseModal => {
@@ -1274,6 +1453,8 @@ impl App {
                 self.tag_input.clear();
                 self.active_playback = Some(ActivePlayback {
                     video_id: video_id.clone(),
+                    preview_item: None,
+                    preview_video: None,
                     player: None,
                     frame: None,
                     is_loading: true,
@@ -1995,7 +2176,10 @@ impl App {
                 Task::batch([exit_fs, operation::focus(search_input_id())])
             }
             Message::EscapePressed => {
-                if self.active_modal.is_some() {
+                if self.settings_menu_open {
+                    self.settings_menu_open = false;
+                    Task::none()
+                } else if self.active_modal.is_some() {
                     self.active_modal = None;
                     Task::none()
                 } else if self.editing_tags_video_id.is_some() {
@@ -2059,18 +2243,17 @@ impl App {
         let unfiled_count = self.videos.iter().filter(|v| v.folder_id.is_none()).count();
 
         let top_bar = header::view(header::HeaderProps {
-            db_display_path: &self.db_display_path,
-            db_connected: self.db.is_some(),
+            i18n: &self.i18n,
             search_mode: self.search_mode,
             search_query: &self.search_query,
             youtube_searching: self.youtube_searching,
             total_videos: self.videos.len(),
-            ai_keys_count: self.ai_keys.len(),
-            is_exporting_json: self.is_exporting_json,
+            settings_menu_open: self.settings_menu_open,
             is_ingesting: self.is_ingesting,
         });
 
         let left_sidebar = sidebar::view(sidebar::SidebarProps {
+            i18n: &self.i18n,
             active_filter: self.active_filter,
             active_channel: self.active_channel.as_deref(),
             total_videos: self.videos.len(),
@@ -2201,7 +2384,39 @@ impl App {
                     base
                 }
             }
-            None => base,
+            Some(ActiveModal::YouTubeApiKey { key_input }) => {
+                let modal = modals::youtube_api_key_modal(modals::YouTubeApiKeyModalProps {
+                    key_input,
+                    has_saved_key: load_saved_youtube_api_key().is_some(),
+                });
+                modals::modal_overlay(base, modal)
+            }
+            Some(ActiveModal::Language) => {
+                let modal = modals::language_modal(modals::LanguageModalProps {
+                    i18n: &self.i18n,
+                    available_locales: self.i18n.available_locales(),
+                    selected_locale: self.i18n.active_option(),
+                    user_locales_dir: user_locales_dir().to_string_lossy().into_owned(),
+                });
+                modals::modal_overlay(base, modal)
+            }
+            Some(ActiveModal::Help) => modals::modal_overlay(base, modals::help_modal(&self.i18n)),
+            None => {
+                if self.settings_menu_open {
+                    modals::settings_popup_overlay(
+                        base,
+                        modals::SettingsPopupProps {
+                            i18n: &self.i18n,
+                            has_youtube_api_key: self.has_youtube_api_key,
+                            ai_keys_count: self.ai_keys.len(),
+                            db_connected: self.db.is_some(),
+                            is_exporting_json: self.is_exporting_json,
+                        },
+                    )
+                } else {
+                    base
+                }
+            }
         }
     }
 
@@ -2232,7 +2447,10 @@ impl App {
     }
 
     fn player_element<'a>(&'a self, playback: &'a ActivePlayback) -> Option<Element<'a, Message>> {
-        let video = self.videos.iter().find(|v| v.id == playback.video_id)?;
+        let (video, is_preview) = match self.videos.iter().find(|v| v.id == playback.video_id) {
+            Some(saved) => (saved, false),
+            None => (playback.preview_video.as_ref()?, true),
+        };
         let catalog_name = video
             .folder_id
             .and_then(|fid| self.folders.iter().find(|f| f.id == fid))
@@ -2260,6 +2478,8 @@ impl App {
         };
 
         Some(player_view::view(player_view::PlayerViewProps {
+            i18n: &self.i18n,
+            is_preview,
             video,
             catalog_name,
             is_channel_subscribed: is_channel_subscribed(&self.channels, &video.channel_title),
@@ -2305,6 +2525,7 @@ impl App {
         let saved_video_ids: HashSet<&str> = self.videos.iter().map(|v| v.id.as_str()).collect();
 
         youtube_search::view(youtube_search::YouTubeSearchProps {
+            i18n: &self.i18n,
             query: &self.search_query,
             max_results: YOUTUBE_SEARCH_LIMIT,
             selected_language: self.search_language,
@@ -2342,6 +2563,7 @@ impl App {
         );
 
         workspace::view(workspace::WorkspaceProps {
+            i18n: &self.i18n,
             breadcrumb,
             section_title,
             active_filter: self.active_filter,
@@ -2421,17 +2643,7 @@ async fn initialize_database() -> Result<DatabaseLoaded, String> {
         .map_err(|err| err.to_string())?;
     let snapshot = load_library_snapshot(db.clone()).await?;
 
-    let display = db_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| format!("~/{APP_DATA_DIR}/{name}"))
-        .unwrap_or_else(|| db_path.display().to_string());
-
-    Ok(DatabaseLoaded {
-        db,
-        db_display_path: display,
-        snapshot,
-    })
+    Ok(DatabaseLoaded { db, snapshot })
 }
 
 async fn load_library_snapshot(db: Database) -> Result<LibrarySnapshot, String> {
@@ -2590,7 +2802,7 @@ async fn search_youtube_with_thumbs(
 ) -> Result<Vec<YouTubeSearchItem>, String> {
     let client = YouTubeClient::from_env();
     let results = client
-        .search_videos_with_language(&query, YOUTUBE_SEARCH_LIMIT, language.api_code())
+        .search_videos_with_fallback(&query, YOUTUBE_SEARCH_LIMIT, language.api_code())
         .await
         .map_err(|err| err.to_string())?;
 
@@ -2771,8 +2983,34 @@ mod tests {
         let _ = app.update(Message::SetSearchMode(SearchMode::YouTube));
         assert_eq!(app.search_mode, SearchMode::YouTube);
         assert_eq!(app.search_language, SearchLanguage::All);
-        assert_eq!(YOUTUBE_SEARCH_LIMIT, 20);
-        assert_eq!(app.title(), "BeyondYouTube — Buscar no YouTube");
+        assert_eq!(YOUTUBE_SEARCH_LIMIT, 21);
+        assert_eq!(
+            app.title(),
+            format!("BeyondYouTube — {}", app.i18n.t("search.title"))
+        );
+
+        let preview = YouTubeSearchItem {
+            metadata: yt_core::YouTubeVideoMetadata {
+                id: "preview12345".to_string(),
+                url: "https://www.youtube.com/watch?v=preview12345".to_string(),
+                title: "Preview Video".to_string(),
+                channel_title: "Rust Channel".to_string(),
+                thumbnail_url: None,
+                duration: Some("10:00".to_string()),
+            },
+            cached_thumb_path: None,
+        };
+        let _ = app.update(Message::PreviewYouTubeResult(preview));
+        assert_eq!(app.search_mode, SearchMode::YouTube);
+        assert!(app
+            .active_playback
+            .as_ref()
+            .is_some_and(|p| p.preview_item.is_some()));
+        assert_eq!(app.title(), "BeyondYouTube — ▶ Preview Video");
+
+        let _ = app.update(Message::ClosePlayer);
+        assert!(app.active_playback.is_none());
+        assert_eq!(app.search_mode, SearchMode::YouTube);
 
         let _ = app.update(Message::SelectSearchLanguage(SearchLanguage::English));
         assert_eq!(app.search_language, SearchLanguage::English);
@@ -3018,6 +3256,16 @@ mod tests {
         ));
 
         let _ = app.update(Message::CloseModal);
+        assert!(app.active_modal.is_none());
+
+        // Settings popup toggles and auto-closes when opening AI Keys or Help
+        assert!(!app.settings_menu_open);
+        let _ = app.update(Message::ToggleSettingsMenu);
+        assert!(app.settings_menu_open);
+        let _ = app.update(Message::OpenHelpModal);
+        assert!(!app.settings_menu_open);
+        assert!(matches!(app.active_modal, Some(ActiveModal::Help)));
+        let _ = app.update(Message::EscapePressed);
         assert!(app.active_modal.is_none());
     }
 }

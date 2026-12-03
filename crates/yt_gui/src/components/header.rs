@@ -1,5 +1,6 @@
 use iced::widget::{button, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length};
+use yt_core::I18n;
 
 use crate::app::search_input_id;
 use crate::message::Message;
@@ -7,18 +8,17 @@ use crate::state::SearchMode;
 use crate::theme::{self, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE};
 
 pub struct HeaderProps<'a> {
-    pub db_display_path: &'a str,
-    pub db_connected: bool,
+    pub i18n: &'a I18n,
     pub search_mode: SearchMode,
     pub search_query: &'a str,
     pub youtube_searching: bool,
     pub total_videos: usize,
-    pub ai_keys_count: usize,
-    pub is_exporting_json: bool,
+    pub settings_menu_open: bool,
     pub is_ingesting: bool,
 }
 
 pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
     let brand_badge = container(
         text("▶")
             .size(TEXT_META)
@@ -37,32 +37,8 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .spacing(SPACE_SM)
     .align_y(Alignment::Center);
 
-    let db_indicator = container(
-        row![
-            text("●")
-                .size(10.0)
-                .color(if props.db_connected {
-                    theme::STATUS_OK
-                } else {
-                    theme::FAVORITE_AMBER
-                })
-                .shaping(text::Shaping::Advanced),
-            text(format!("LOCAL DB: {}", props.db_display_path))
-                .size(TEXT_META)
-                .color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    )
-    .padding([4, 10])
-    .style(if props.db_connected {
-        theme::pill_ok_style
-    } else {
-        theme::pill_neutral_style
-    });
-
     let mode_toggle = row![
-        button(text("Local").size(TEXT_META))
+        button(text(i18n.t("header.mode_local")).size(TEXT_META))
             .on_press(Message::SetSearchMode(SearchMode::Local))
             .padding([7, 10])
             .style(if props.search_mode == SearchMode::Local {
@@ -70,7 +46,7 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
             } else {
                 theme::secondary_button_style
             }),
-        button(text("YouTube").size(TEXT_META))
+        button(text(i18n.t("header.mode_youtube")).size(TEXT_META))
             .on_press(Message::SetSearchMode(SearchMode::YouTube))
             .padding([7, 10])
             .style(if props.search_mode == SearchMode::YouTube {
@@ -83,8 +59,8 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let placeholder = match props.search_mode {
-        SearchMode::Local => "Buscar na biblioteca (título, canal, #tag, notas)... (Ctrl+F)",
-        SearchMode::YouTube => "Buscar vídeos no YouTube... (Enter para pesquisar)",
+        SearchMode::Local => i18n.t("header.search_local_placeholder"),
+        SearchMode::YouTube => i18n.t("header.search_youtube_placeholder"),
     };
 
     let search_input = text_input(placeholder, props.search_query)
@@ -105,9 +81,9 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         search_group = search_group.push(
             button(
                 text(if props.youtube_searching {
-                    "Buscando..."
+                    i18n.t("header.searching")
                 } else {
-                    "Buscar"
+                    i18n.t("header.search_button")
                 })
                 .size(TEXT_META),
             )
@@ -129,43 +105,16 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
         );
     }
 
-    let ai_keys_button = button(
-        text(if props.ai_keys_count == 0 {
-            "Chaves IA"
-        } else {
-            "Chaves IA ✓"
-        })
-        .size(TEXT_META)
-        .shaping(text::Shaping::Advanced),
-    )
-    .on_press(Message::OpenAiKeysModal)
-    .padding([8, 10])
-    .style(theme::secondary_button_style);
-
-    let export_json_button = button(
-        text(if props.is_exporting_json {
-            "Exportando..."
-        } else {
-            "Exportar JSON"
-        })
-        .size(TEXT_META),
-    )
-    .on_press_maybe(
-        (props.db_connected && !props.is_exporting_json).then_some(Message::ExportLibraryJson),
-    )
-    .padding([8, 10])
-    .style(theme::secondary_button_style);
-
     let add_url_button = button(
         text(if props.is_ingesting {
-            "Importando..."
+            i18n.t("header.importing")
         } else {
-            "+ URL"
+            i18n.t("header.add_url")
         })
         .size(TEXT_BODY),
     )
     .on_press_maybe((!props.is_ingesting).then_some(Message::OpenAddUrlModal))
-    .padding([8, 12])
+    .padding([8, 14])
     .style(theme::primary_button_style);
 
     let count_badge = container(
@@ -173,9 +122,9 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
             "{} {}",
             props.total_videos,
             if props.total_videos == 1 {
-                "vídeo"
+                i18n.t("header.video_singular")
             } else {
-                "vídeos"
+                i18n.t("header.video_plural")
             }
         ))
         .size(TEXT_META)
@@ -184,17 +133,40 @@ pub fn view<'a>(props: HeaderProps<'a>) -> Element<'a, Message> {
     .padding([6, 10])
     .style(theme::pill_neutral_style);
 
+    let settings_label = if props.settings_menu_open {
+        format!("⚙ {} ▴", i18n.t("header.settings"))
+    } else {
+        format!("⚙ {} ▾", i18n.t("header.settings"))
+    };
+
+    let settings_button = button(
+        text(settings_label)
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::ToggleSettingsMenu)
+    .padding([8, 12])
+    .style(theme::tag_chip_style(props.settings_menu_open));
+
+    let help_button = button(
+        text(format!("? {}", i18n.t("header.help")))
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+    )
+    .on_press(Message::OpenHelpModal)
+    .padding([8, 12])
+    .style(theme::secondary_button_style);
+
     let content = row![
         brand,
-        db_indicator,
-        space::horizontal().width(Length::Fixed(4.0)),
+        space::horizontal().width(Length::Fixed(8.0)),
         search_group,
-        ai_keys_button,
-        export_json_button,
         add_url_button,
         count_badge,
+        settings_button,
+        help_button,
     ]
-    .spacing(SPACE_XS)
+    .spacing(SPACE_SM)
     .align_y(Alignment::Center)
     .width(Length::Fill);
 

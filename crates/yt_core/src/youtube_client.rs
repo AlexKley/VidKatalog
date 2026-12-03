@@ -1,17 +1,67 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use serde::Deserialize;
+use serde_json::Value;
+use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
 use crate::models::YouTubeVideoMetadata;
+use crate::stream_resolver::resolve_yt_dlp_binary;
 use crate::youtube_url::{
     canonical_video_url, extract_video_id, format_iso8601_duration, is_valid_video_id,
 };
 
 pub const DEFAULT_YOUTUBE_API_BASE_URL: &str = "https://www.googleapis.com/youtube/v3";
 pub const DEFAULT_YOUTUBE_OEMBED_URL: &str = "https://www.youtube.com/oembed";
+const APP_DATA_DIR: &str = "beyond-youtube";
+const YOUTUBE_KEY_FILE: &str = "youtube_api_key.txt";
+
+pub fn default_youtube_api_key_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DATA_DIR)
+        .join(YOUTUBE_KEY_FILE)
+}
+
+pub fn load_saved_youtube_api_key() -> Option<String> {
+    let path = default_youtube_api_key_path();
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn save_youtube_api_key(key: Option<&str>) -> CoreResult<()> {
+    let path = default_youtube_api_key_path();
+    let normalized = key.map(str::trim).filter(|value| !value.is_empty());
+
+    match normalized {
+        Some(value) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, value)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        None => {
+            if path.is_file() {
+                std::fs::remove_file(&path)?;
+            }
+        }
+    }
+
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct YouTubeClient {
@@ -31,7 +81,20 @@ impl YouTubeClient {
     }
 
     pub fn from_env() -> Self {
+        if let Some(saved) = load_saved_youtube_api_key() {
+            return Self::new(Some(saved));
+        }
+
         let _ = dotenvy::dotenv();
+        if std::env::var("YOUTUBE_API_KEY").is_err() {
+            if let Some(data_dir) = dirs::data_local_dir() {
+                let app_env = data_dir.join(APP_DATA_DIR).join(".env");
+                if app_env.is_file() {
+                    let _ = dotenvy::from_path(app_env);
+                }
+            }
+        }
+
         let api_key = std::env::var("YOUTUBE_API_KEY")
             .ok()
             .map(|value| value.trim().to_string())
@@ -72,6 +135,34 @@ impl YouTubeClient {
     ) -> CoreResult<Vec<YouTubeVideoMetadata>> {
         self.search_videos_with_language(query, max_results, None)
             .await
+    }
+
+    /// Searches YouTube using the official YouTube Data API v3 when an API key is configured,
+    /// automatically falling back to keyless `yt-dlp ytsearch` when no key is set or the API fails.
+    pub async fn search_videos_with_fallback(
+        &self,
+        query: &str,
+        max_results: u8,
+        relevance_language: Option<&str>,
+    ) -> CoreResult<Vec<YouTubeVideoMetadata>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if self.api_key.is_some() {
+            match self
+                .search_videos_with_language(trimmed, max_results, relevance_language)
+                .await
+            {
+                Ok(results) => return Ok(results),
+                Err(_) => {
+                    // Fall back to yt-dlp search when API key quota/auth fails.
+                }
+            }
+        }
+
+        search_via_yt_dlp(trimmed, max_results).await
     }
 
     pub async fn search_videos_with_language(
@@ -292,6 +383,133 @@ impl YouTubeClient {
             }
         }
         Ok(map)
+    }
+}
+
+async fn search_via_yt_dlp(query: &str, max_results: u8) -> CoreResult<Vec<YouTubeVideoMetadata>> {
+    let limit = max_results.clamp(1, 50);
+    let search_target = format!("ytsearch{limit}:{query}");
+    let binary = resolve_yt_dlp_binary();
+
+    let output = Command::new(&binary)
+        .args([
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            "--no-playlist",
+            &search_target,
+        ])
+        .output()
+        .await
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CoreError::YtDlpNotFound
+            } else {
+                CoreError::Io(err)
+            }
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(CoreError::StreamResolutionFailed(if stderr.is_empty() {
+            format!("yt-dlp falhou na busca do YouTube ({})", output.status)
+        } else {
+            stderr
+        }));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_yt_dlp_search_json(&stdout)
+}
+
+fn parse_yt_dlp_search_json(raw_json: &str) -> CoreResult<Vec<YouTubeVideoMetadata>> {
+    let payload: Value = serde_json::from_str(raw_json).map_err(|err| {
+        CoreError::StreamResolutionFailed(format!(
+            "resposta JSON inválida do yt-dlp na busca: {err}"
+        ))
+    })?;
+
+    let entries = payload
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+
+    for entry in entries {
+        let Some(id) = entry.get("id").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if !is_valid_video_id(id) || !seen.insert(id.to_string()) {
+            continue;
+        }
+        let Ok(url) = canonical_video_url(id) else {
+            continue;
+        };
+        let title = entry
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or("Vídeo sem título")
+            .to_string();
+        let channel_title = entry
+            .get("channel")
+            .or_else(|| entry.get("uploader"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .unwrap_or("Canal desconhecido")
+            .to_string();
+        let thumbnail_url = entry
+            .get("thumbnails")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|item| item.get("url"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                entry
+                    .get("thumbnail")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .or_else(|| Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")));
+        let duration = entry
+            .get("duration_string")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                entry
+                    .get("duration")
+                    .and_then(Value::as_f64)
+                    .map(format_seconds_to_clock)
+            });
+
+        results.push(YouTubeVideoMetadata {
+            id: id.to_string(),
+            url,
+            title,
+            channel_title,
+            thumbnail_url,
+            duration,
+        });
+    }
+
+    Ok(results)
+}
+
+fn format_seconds_to_clock(total_secs: f64) -> String {
+    let secs = total_secs.max(0.0).round() as u64;
+    let hours = secs / 3600;
+    let minutes = (secs % 3600) / 60;
+    let seconds = secs % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }
 
@@ -643,5 +861,35 @@ mod tests {
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "English Rust Talk");
+    }
+
+    #[test]
+    fn parses_yt_dlp_flat_search_results() {
+        let sample = r#"{
+            "entries": [
+                {
+                    "id": "dQw4w9WgXcQ",
+                    "title": "Rust Async Deep Dive",
+                    "channel": "Rust Lab",
+                    "duration": 185.0,
+                    "thumbnails": [{"url": "https://img.example/hq.jpg"}]
+                },
+                {
+                    "id": "invalid",
+                    "title": "Should Skip"
+                }
+            ]
+        }"#;
+
+        let parsed = parse_yt_dlp_search_json(sample).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "dQw4w9WgXcQ");
+        assert_eq!(parsed[0].title, "Rust Async Deep Dive");
+        assert_eq!(parsed[0].channel_title, "Rust Lab");
+        assert_eq!(parsed[0].duration.as_deref(), Some("3:05"));
+        assert_eq!(
+            parsed[0].thumbnail_url.as_deref(),
+            Some("https://img.example/hq.jpg")
+        );
     }
 }

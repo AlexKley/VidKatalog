@@ -1,9 +1,10 @@
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     button, center, column, container, mouse_area, opaque, pick_list, row, rule, scrollable, space,
     stack, text, text_editor, text_input,
 };
-use iced::{Alignment, Element, Length};
-use yt_core::{AiApiKey, AiProvider, DownloadQuality};
+use iced::{Alignment, Element, Length, Padding};
+use yt_core::{AiApiKey, AiProvider, DownloadQuality, I18n, LocaleOption};
 
 use crate::app::{ai_key_name_input_id, modal_url_input_id};
 use crate::message::Message;
@@ -663,4 +664,490 @@ pub fn download_video_modal<'a>(props: DownloadVideoModalProps<'a>) -> Element<'
         .width(Length::Fixed(560.0))
         .style(theme::modal_card_style)
         .into()
+}
+
+pub struct SettingsPopupProps<'a> {
+    pub i18n: &'a I18n,
+    pub has_youtube_api_key: bool,
+    pub ai_keys_count: usize,
+    pub db_connected: bool,
+    pub is_exporting_json: bool,
+}
+
+pub fn settings_popup_overlay<'a>(
+    base: impl Into<Element<'a, Message>>,
+    props: SettingsPopupProps<'a>,
+) -> Element<'a, Message> {
+    let i18n = props.i18n;
+
+    let lang_badge = container(text(i18n.active_code()).size(10.0).color(theme::STATUS_OK))
+        .padding([2, 6])
+        .style(theme::pill_ok_style);
+
+    let language_item = button(
+        row![
+            column![
+                text(i18n.t("settings.language_title"))
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("settings.language_desc"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            lang_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenLanguageModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let yt_badge = if props.has_youtube_api_key {
+        container(
+            text(i18n.t("settings.badge_active"))
+                .size(10.0)
+                .color(theme::STATUS_OK),
+        )
+        .padding([2, 6])
+        .style(theme::pill_ok_style)
+    } else {
+        container(
+            text(i18n.t("settings.badge_optional"))
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([2, 6])
+        .style(theme::pill_neutral_style)
+    };
+
+    let yt_key_item = button(
+        row![
+            column![
+                text(i18n.t("settings.youtube_key_title"))
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("settings.youtube_key_desc"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            yt_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenYouTubeApiKeyModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let ai_badge = if props.ai_keys_count == 0 {
+        container(
+            text(i18n.t("settings.badge_configure"))
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .padding([2, 6])
+        .style(theme::pill_neutral_style)
+    } else {
+        container(
+            text(format!("{}", props.ai_keys_count))
+                .size(10.0)
+                .color(theme::STATUS_OK),
+        )
+        .padding([2, 6])
+        .style(theme::pill_ok_style)
+    };
+
+    let ai_keys_item = button(
+        row![
+            column![
+                text(i18n.t("settings.ai_keys_title"))
+                    .size(TEXT_BODY)
+                    .color(theme::TEXT_PRIMARY),
+                text(i18n.t("settings.ai_keys_desc"))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            ai_badge,
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .on_press(Message::OpenAiKeysModal)
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let export_item = button(
+        column![
+            text(if props.is_exporting_json {
+                i18n.t("settings.export_json_running")
+            } else {
+                i18n.t("settings.export_json_title")
+            })
+            .size(TEXT_BODY)
+            .color(theme::TEXT_PRIMARY),
+            text(i18n.t("settings.export_json_desc"))
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    )
+    .on_press_maybe(
+        (props.db_connected && !props.is_exporting_json).then_some(Message::ExportLibraryJson),
+    )
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(theme::nav_item_style(false));
+
+    let menu_card = container(
+        column![
+            text(i18n.t("settings.title"))
+                .size(10.0)
+                .color(theme::TEXT_SECONDARY),
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            language_item,
+            yt_key_item,
+            ai_keys_item,
+            export_item,
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_SM)
+    .width(Length::Fixed(320.0))
+    .style(theme::modal_card_style);
+
+    let positioned_menu = container(opaque(menu_card))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .padding(Padding {
+            top: 56.0,
+            right: 96.0,
+            bottom: 0.0,
+            left: 0.0,
+        });
+
+    stack![
+        base.into(),
+        mouse_area(
+            container(space::horizontal())
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Message::CloseSettingsMenu),
+        positioned_menu,
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+pub fn help_modal<'a>(i18n: &'a I18n) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text(i18n.t("modal.help_title"))
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text(i18n.t("modal.help_subtitle"))
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let sections = column![
+        help_section(
+            i18n.t("help.section1_title"),
+            &[
+                i18n.t("help.section1_item1"),
+                i18n.t("help.section1_item2"),
+                i18n.t("help.section1_item3"),
+                i18n.t("help.section1_item4"),
+            ],
+        ),
+        help_section(
+            i18n.t("help.section2_title"),
+            &[
+                i18n.t("help.section2_item1"),
+                i18n.t("help.section2_item2"),
+                i18n.t("help.section2_item3"),
+            ],
+        ),
+        help_section(
+            i18n.t("help.section3_title"),
+            &[
+                i18n.t("help.section3_item1"),
+                i18n.t("help.section3_item2"),
+                i18n.t("help.section3_item3"),
+                i18n.t("help.section3_item4"),
+            ],
+        ),
+        help_section(
+            i18n.t("help.section4_title"),
+            &[
+                i18n.t("help.section4_item1"),
+                i18n.t("help.section4_item2"),
+                i18n.t("help.section4_item3"),
+            ],
+        ),
+        help_section(
+            i18n.t("help.section5_title"),
+            &[
+                i18n.t("help.section5_item1"),
+                i18n.t("help.section5_item2"),
+                i18n.t("help.section5_item3"),
+            ],
+        ),
+        help_section(
+            i18n.t("help.section6_title"),
+            &[i18n.t("help.section6_item1"), i18n.t("help.section6_item2")],
+        ),
+    ]
+    .spacing(SPACE_SM)
+    .width(Length::Fill);
+
+    let scroll_body = scrollable(sections)
+        .height(Length::Fixed(440.0))
+        .width(Length::Fill)
+        .style(theme::subtle_scrollable_style);
+
+    let footer = row![
+        space::horizontal(),
+        button(text(i18n.t("modal.close")).size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 16])
+            .style(theme::primary_button_style),
+    ]
+    .width(Length::Fill);
+
+    container(
+        column![
+            header,
+            rule::horizontal(1).style(theme::subtle_rule_style),
+            scroll_body,
+            footer
+        ]
+        .spacing(SPACE_MD)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(660.0))
+    .style(theme::modal_card_style)
+    .into()
+}
+
+fn help_section<'a>(title: &'a str, bullets: &[&'a str]) -> Element<'a, Message> {
+    let mut col = column![text(title).size(TEXT_BODY).color(theme::TEXT_PRIMARY)]
+        .spacing(4)
+        .width(Length::Fill);
+
+    for bullet in bullets {
+        col = col.push(text(*bullet).size(TEXT_META).color(theme::TEXT_SECONDARY));
+    }
+
+    container(col)
+        .padding(SPACE_SM)
+        .width(Length::Fill)
+        .style(theme::inset_panel_style)
+        .into()
+}
+
+pub struct YouTubeApiKeyModalProps<'a> {
+    pub key_input: &'a str,
+    pub has_saved_key: bool,
+}
+
+pub fn youtube_api_key_modal<'a>(props: YouTubeApiKeyModalProps<'a>) -> Element<'a, Message> {
+    let header = row![
+        column![
+            text("Chave API do YouTube (Opcional)")
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text("Sem chave, a busca já funciona automaticamente via yt-dlp. Com uma chave YouTube Data API v3, a busca fica mais rápida e suporta filtro nativo por idioma.")
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let key_field =
+        column![
+        text("YOUTUBE_API_KEY")
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        text_input("Cole sua chave da YouTube Data API v3 (AIza...)...", props.key_input)
+            .secure(true)
+            .on_input(Message::YouTubeApiKeyInputChanged)
+            .on_submit(Message::SaveYouTubeApiKey)
+            .padding([8, 10])
+            .size(TEXT_META)
+            .style(theme::search_input_style),
+        text("Armazenada localmente na sua pasta de usuário (nunca incluída na exportação JSON).")
+            .size(11.0)
+            .color(theme::TEXT_SECONDARY),
+    ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill);
+
+    let mut actions = row![]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    if props.has_saved_key {
+        actions = actions.push(
+            button(text("Remover Chave").size(TEXT_META))
+                .on_press(Message::ClearYouTubeApiKey)
+                .padding([8, 12])
+                .style(theme::danger_icon_button_style),
+        );
+    }
+
+    actions = actions
+        .push(space::horizontal())
+        .push(
+            button(text("Cancelar").size(TEXT_BODY))
+                .on_press(Message::CloseModal)
+                .padding([8, 14])
+                .style(theme::secondary_button_style),
+        )
+        .push(
+            button(text("Salvar Chave").size(TEXT_BODY))
+                .on_press_maybe(
+                    (!props.key_input.trim().is_empty()).then_some(Message::SaveYouTubeApiKey),
+                )
+                .padding([8, 16])
+                .style(theme::primary_button_style),
+        );
+
+    container(
+        column![header, key_field, actions]
+            .spacing(SPACE_MD)
+            .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(560.0))
+    .style(theme::modal_card_style)
+    .into()
+}
+
+pub struct LanguageModalProps<'a> {
+    pub i18n: &'a I18n,
+    pub available_locales: Vec<LocaleOption>,
+    pub selected_locale: LocaleOption,
+    pub user_locales_dir: String,
+}
+
+pub fn language_modal<'a>(props: LanguageModalProps<'a>) -> Element<'a, Message> {
+    let i18n = props.i18n;
+    let header = row![
+        column![
+            text(i18n.t("modal.language_title"))
+                .size(TEXT_TITLE)
+                .color(theme::TEXT_PRIMARY),
+            text(i18n.t("modal.language_subtitle"))
+                .size(TEXT_META)
+                .color(theme::TEXT_SECONDARY),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text("×").size(TEXT_TITLE).shaping(text::Shaping::Advanced))
+            .on_press(Message::CloseModal)
+            .padding([4, 10])
+            .style(theme::icon_button_style),
+    ]
+    .align_y(Alignment::Center);
+
+    let picker = column![
+        text(i18n.t("settings.language_title"))
+            .size(TEXT_META)
+            .color(theme::TEXT_SECONDARY),
+        pick_list(
+            props.available_locales,
+            Some(props.selected_locale),
+            Message::SelectAppLocale
+        )
+        .text_size(TEXT_BODY)
+        .padding([8, 12])
+        .width(Length::Fill)
+        .style(theme::folder_pick_list_style),
+    ]
+    .spacing(SPACE_XS)
+    .width(Length::Fill);
+
+    let community_box = container(
+        column![
+            text(i18n.t("modal.language_folder_label"))
+                .size(TEXT_META)
+                .color(theme::TEXT_PRIMARY),
+            text(props.user_locales_dir)
+                .size(11.0)
+                .color(theme::STATUS_OK),
+            text(i18n.t("modal.language_how_to"))
+                .size(11.0)
+                .color(theme::TEXT_SECONDARY),
+            row![
+                button(text(i18n.t("modal.language_open_folder")).size(TEXT_META))
+                    .on_press(Message::OpenLocalesFolder)
+                    .padding([7, 12])
+                    .style(theme::secondary_button_style),
+                button(text(i18n.t("modal.language_reload")).size(TEXT_META))
+                    .on_press(Message::ReloadLocales)
+                    .padding([7, 12])
+                    .style(theme::secondary_button_style),
+            ]
+            .spacing(SPACE_SM),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
+    )
+    .padding(SPACE_MD)
+    .width(Length::Fill)
+    .style(theme::inset_panel_style);
+
+    let footer = row![
+        space::horizontal(),
+        button(text(i18n.t("modal.close")).size(TEXT_BODY))
+            .on_press(Message::CloseModal)
+            .padding([8, 16])
+            .style(theme::primary_button_style),
+    ]
+    .width(Length::Fill);
+
+    container(
+        column![header, picker, community_box, footer]
+            .spacing(SPACE_MD)
+            .width(Length::Fill),
+    )
+    .padding(SPACE_LG)
+    .width(Length::Fixed(600.0))
+    .style(theme::modal_card_style)
+    .into()
 }

@@ -1,7 +1,7 @@
 use iced::widget::text_editor;
 use yt_core::{
-    AiApiKey, AiProvider, Channel, ChatMessage, DownloadQuality, DownloadedVideo, Folder, Video,
-    VideoFilter, VideoTranscript,
+    AiApiKey, AiProvider, Channel, ChatMessage, DownloadQuality, DownloadedVideo, Folder,
+    LocaleOption, Video, VideoFilter, VideoTranscript,
 };
 use yt_db::Database;
 
@@ -28,6 +28,8 @@ pub enum Message {
     YouTubeSearchFinished(Result<Vec<YouTubeSearchItem>, String>),
     SelectYouTubeSaveCatalog(FolderOption),
     SaveYouTubeResult(YouTubeSearchItem),
+    PreviewYouTubeResult(YouTubeSearchItem),
+    SavePreviewVideoToLibrary,
     YouTubeResultSaved {
         video_id: String,
         result: Result<Video, String>,
@@ -73,6 +75,19 @@ pub enum Message {
     // JSON library export
     ExportLibraryJson,
     LibraryJsonExported(Result<JsonExportSummary, String>),
+
+    // Header Settings popup & Help screen
+    ToggleSettingsMenu,
+    CloseSettingsMenu,
+    OpenLanguageModal,
+    SelectAppLocale(LocaleOption),
+    ReloadLocales,
+    OpenLocalesFolder,
+    OpenYouTubeApiKeyModal,
+    YouTubeApiKeyInputChanged(String),
+    SaveYouTubeApiKey,
+    ClearYouTubeApiKey,
+    OpenHelpModal,
 
     CloseModal,
 
@@ -173,7 +188,6 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub struct DatabaseLoaded {
     pub db: Database,
-    pub db_display_path: String,
     pub snapshot: LibrarySnapshot,
 }
 
