@@ -554,6 +554,38 @@ impl VideoRepository {
         }
     }
 
+    pub async fn delete_many(&self, ids: &[String]) -> DbResult<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let mut deleted_total: u64 = 0;
+
+        for id in ids {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let result = sqlx::query("DELETE FROM videos WHERE id = ?1")
+                .bind(trimmed)
+                .execute(&mut *tx)
+                .await?;
+            deleted_total = deleted_total.saturating_add(result.rows_affected());
+        }
+
+        if deleted_total > 0 {
+            sqlx::query(
+                "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM video_tags)",
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(deleted_total)
+    }
+
     async fn load_tags_for_video(&self, video_id: &str) -> DbResult<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             r#"
@@ -856,5 +888,41 @@ mod tests {
 
         videos.delete("tag_vid_1").await.unwrap();
         assert!(videos.list_all_tags().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_many_removes_selected_videos_and_cleans_orphan_tags() {
+        let db = Database::connect_in_memory().await.unwrap();
+        let videos = db.videos();
+
+        let mut v1 = sample_video("bulk_vid_1", "Video 1", "Chan");
+        v1.tags = vec!["shared".to_string(), "only-v1".to_string()];
+        let mut v2 = sample_video("bulk_vid_2", "Video 2", "Chan");
+        v2.tags = vec!["only-v2".to_string()];
+        let mut v3 = sample_video("bulk_vid_3", "Video 3", "Chan");
+        v3.tags = vec!["shared".to_string()];
+
+        videos.create(v1).await.unwrap();
+        videos.create(v2).await.unwrap();
+        videos.create(v3).await.unwrap();
+
+        assert_eq!(videos.delete_many(&[]).await.unwrap(), 0);
+
+        let removed = videos
+            .delete_many(&[
+                "bulk_vid_1".to_string(),
+                "bulk_vid_2".to_string(),
+                "does_not_exist".to_string(),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(removed, 2);
+
+        let remaining = videos.list(VideoFilter::All).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "bulk_vid_3");
+
+        let tags = videos.list_all_tags().await.unwrap();
+        assert_eq!(tags, vec![("shared".to_string(), 1)]);
     }
 }

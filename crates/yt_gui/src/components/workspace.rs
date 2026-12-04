@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length};
 use yt_core::{I18n, Video, VideoFilter};
@@ -10,8 +12,6 @@ use crate::theme::{
     self, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE,
 };
 
-const GRID_COLUMNS: usize = 3;
-
 pub struct WorkspaceProps<'a> {
     pub i18n: &'a I18n,
     pub breadcrumb: String,
@@ -21,6 +21,9 @@ pub struct WorkspaceProps<'a> {
     pub active_tag: Option<&'a str>,
     pub all_tags: Vec<(String, usize)>,
     pub view_mode: ViewMode,
+    pub grid_columns: usize,
+    pub selection_mode: bool,
+    pub selected_video_ids: &'a HashSet<String>,
     pub videos: Vec<&'a Video>,
     pub folder_options: Vec<FolderOption>,
     pub editing_tags_video_id: Option<&'a str>,
@@ -69,6 +72,26 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
         } else {
             theme::secondary_button_style
         });
+
+    if !props.videos.is_empty() || props.selection_mode {
+        let select_toggle = button(
+            text(if props.selection_mode {
+                i18n.t("workspace.select_cancel")
+            } else {
+                i18n.t("workspace.select")
+            })
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::ToggleSelectionMode)
+        .padding([6, 10])
+        .style(if props.selection_mode {
+            theme::primary_button_style
+        } else {
+            theme::secondary_button_style
+        });
+        header_actions = header_actions.push(select_toggle);
+    }
 
     header_actions = header_actions.push(grid_toggle).push(list_toggle);
 
@@ -123,18 +146,25 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
     } else {
         match props.view_mode {
             ViewMode::Grid => grid_view(
+                i18n,
                 &props.videos,
                 &props.folder_options,
                 props.active_tag,
                 props.editing_tags_video_id,
                 props.tag_input,
+                props.grid_columns.max(1),
+                props.selection_mode,
+                props.selected_video_ids,
             ),
             ViewMode::List => list_view(
+                i18n,
                 &props.videos,
                 &props.folder_options,
                 props.active_tag,
                 props.editing_tags_video_id,
                 props.tag_input,
+                props.selection_mode,
+                props.selected_video_ids,
             ),
         }
     };
@@ -193,6 +223,45 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
     let mut layout = column![workspace_header]
         .spacing(SPACE_MD)
         .height(Length::Fill);
+
+    if props.selection_mode {
+        let selected_count = props.selected_video_ids.len();
+        let delete_label = format!("{} ({selected_count})", i18n.t("workspace.delete_selected"));
+        let bulk_bar = container(
+            row![
+                container(
+                    text(format!("{selected_count}"))
+                        .size(TEXT_META)
+                        .color(theme::TEXT_PRIMARY)
+                )
+                .padding([3, 10])
+                .style(theme::pill_accent_style),
+                button(text(i18n.t("workspace.select_all")).size(TEXT_META))
+                    .on_press_maybe(
+                        (!props.videos.is_empty()).then_some(Message::SelectAllVisibleVideos)
+                    )
+                    .padding([5, 10])
+                    .style(theme::secondary_button_style),
+                button(text(i18n.t("workspace.clear_selection")).size(TEXT_META))
+                    .on_press_maybe((selected_count > 0).then_some(Message::ClearVideoSelection))
+                    .padding([5, 10])
+                    .style(theme::secondary_button_style),
+                space::horizontal(),
+                button(text(delete_label).size(TEXT_META))
+                    .on_press_maybe((selected_count > 0).then_some(Message::DeleteSelectedVideos))
+                    .padding([6, 12])
+                    .style(theme::primary_button_style),
+            ]
+            .spacing(SPACE_SM)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([SPACE_SM, SPACE_MD])
+        .width(Length::Fill)
+        .style(theme::card_style);
+
+        layout = layout.push(bulk_bar);
+    }
 
     if !props.all_tags.is_empty() {
         let mut tag_row = row![text("TAGS:").size(11.0).color(theme::TEXT_SECONDARY)]
@@ -254,27 +323,36 @@ pub fn view<'a>(props: WorkspaceProps<'a>) -> Element<'a, Message> {
         .into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn grid_view<'a>(
+    i18n: &'a I18n,
     videos: &[&'a Video],
     folder_options: &[FolderOption],
     active_tag: Option<&'a str>,
     editing_tags_video_id: Option<&'a str>,
     tag_input: &'a str,
+    grid_columns: usize,
+    selection_mode: bool,
+    selected_video_ids: &HashSet<String>,
 ) -> Element<'a, Message> {
+    let cols = grid_columns.max(1);
     let mut rows = column![].spacing(SPACE_MD).width(Length::Fill);
 
-    for chunk in videos.chunks(GRID_COLUMNS) {
+    for chunk in videos.chunks(cols) {
         let mut grid_row = row![].spacing(SPACE_MD).width(Length::Fill);
         for video in chunk {
             grid_row = grid_row.push(video_card::card_view(video_card::VideoCardProps {
+                i18n,
                 video,
                 folder_options,
                 active_tag,
                 editing_tags: editing_tags_video_id == Some(video.id.as_str()),
                 tag_input,
+                selection_mode,
+                is_selected: selected_video_ids.contains(&video.id),
             }));
         }
-        for _ in chunk.len()..GRID_COLUMNS {
+        for _ in chunk.len()..cols {
             grid_row = grid_row.push(space::horizontal().width(Length::Fill));
         }
         rows = rows.push(grid_row);
@@ -283,21 +361,28 @@ fn grid_view<'a>(
     rows.into()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_view<'a>(
+    i18n: &'a I18n,
     videos: &[&'a Video],
     folder_options: &[FolderOption],
     active_tag: Option<&'a str>,
     editing_tags_video_id: Option<&'a str>,
     tag_input: &'a str,
+    selection_mode: bool,
+    selected_video_ids: &HashSet<String>,
 ) -> Element<'a, Message> {
     let mut list = column![].spacing(SPACE_SM).width(Length::Fill);
     for video in videos {
         list = list.push(video_card::list_row_view(video_card::VideoCardProps {
+            i18n,
             video,
             folder_options,
             active_tag,
             editing_tags: editing_tags_video_id == Some(video.id.as_str()),
             tag_input,
+            selection_mode,
+            is_selected: selected_video_ids.contains(&video.id),
         }));
     }
     list.into()

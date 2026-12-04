@@ -15,10 +15,10 @@ pub use i18n::{
     ensure_user_locales_dir_with_template, user_locales_dir, I18n, LocaleOption, LocalePack,
 };
 pub use models::{
-    normalize_tag, parse_tags_input, AiApiKey, AiProvider, Channel, ChatMessage, ChatRole, Folder,
-    LibraryExport, NewAiApiKey, NewChannel, NewChatMessage, NewFolder, NewVideo, TranscriptSource,
-    UpdateAiApiKey, UpdateFolder, UpdateVideo, Video, VideoFilter, VideoTranscript,
-    YouTubeVideoMetadata,
+    decode_html_entities, normalize_tag, parse_tags_input, AiApiKey, AiProvider, Channel,
+    ChatMessage, ChatRole, Folder, LibraryExport, NewAiApiKey, NewChannel, NewChatMessage,
+    NewFolder, NewVideo, TranscriptSource, UpdateAiApiKey, UpdateFolder, UpdateVideo, Video,
+    VideoFilter, VideoTranscript, YouTubeVideoMetadata,
 };
 pub use stream_resolver::{resolve_stream_url, validate_stream_url};
 pub use thumbnail_cache::ThumbnailCache;

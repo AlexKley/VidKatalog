@@ -5,7 +5,7 @@ use iced::widget::{
     button, column, container, image, mouse_area, pick_list, row, scrollable, space, stack, text,
 };
 use iced::{Alignment, ContentFit, Element, Length};
-use yt_core::I18n;
+use yt_core::{decode_html_entities, I18n};
 
 use crate::message::Message;
 use crate::state::{
@@ -15,13 +15,13 @@ use crate::theme::{
     self, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_BODY, TEXT_META, TEXT_TITLE,
 };
 
-const GRID_COLUMNS: usize = 3;
 const RESULT_THUMB_HEIGHT: f32 = 160.0;
 
 pub struct YouTubeSearchProps<'a> {
     pub i18n: &'a I18n,
     pub query: &'a str,
     pub max_results: u8,
+    pub grid_columns: usize,
     pub selected_language: SearchLanguage,
     pub has_api_key: bool,
     pub is_searching: bool,
@@ -180,8 +180,9 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
         };
         status_panel(i18n.t("search.empty_title"), subtitle)
     } else {
+        let cols = props.grid_columns.max(1);
         let mut rows = column![].spacing(SPACE_MD).width(Length::Fill);
-        for chunk in props.results.chunks(GRID_COLUMNS) {
+        for chunk in props.results.chunks(cols) {
             let mut grid_row = row![].spacing(SPACE_MD).width(Length::Fill);
             for item in chunk {
                 let is_saved = props.saved_video_ids.contains(item.metadata.id.as_str());
@@ -195,7 +196,7 @@ pub fn view<'a>(props: YouTubeSearchProps<'a>) -> Element<'a, Message> {
                     is_saving,
                 ));
             }
-            for _ in chunk.len()..GRID_COLUMNS {
+            for _ in chunk.len()..cols {
                 grid_row = grid_row.push(space::horizontal().width(Length::Fill));
             }
             rows = rows.push(grid_row);
@@ -369,12 +370,15 @@ fn result_card<'a>(
         .padding([5, 10])
         .style(theme::secondary_button_style);
 
+    let decoded_channel = decode_html_entities(&meta.channel_title);
+    let decoded_title = decode_html_entities(&meta.title);
+
     let body = column![
         thumb,
-        text(truncate_text(&meta.channel_title, 30))
+        text(truncate_text(&decoded_channel, 30))
             .size(TEXT_META)
             .color(theme::TEXT_SECONDARY),
-        text(truncate_text(&meta.title, 76))
+        text(truncate_text(&decoded_title, 76))
             .size(TEXT_BODY)
             .color(theme::TEXT_PRIMARY)
             .height(Length::Fixed(40.0)),

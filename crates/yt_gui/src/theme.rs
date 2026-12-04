@@ -135,6 +135,24 @@ pub fn card_style(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn selected_card_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgb8(0x22, 0x1A, 0x1E).into()),
+        border: Border {
+            color: ACCENT_RED,
+            width: 1.5,
+            radius: Radius::from(RADIUS_MD),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.20),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
+        text_color: Some(TEXT_PRIMARY),
+        ..Default::default()
+    }
+}
+
 pub fn player_stage_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Color::BLACK.into()),

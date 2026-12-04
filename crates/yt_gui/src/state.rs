@@ -371,6 +371,16 @@ pub fn parent_folder_options(folder_tree: &[FolderTreeItem]) -> Vec<FolderOption
     options
 }
 
+pub fn responsive_grid_columns(window_width: f32) -> usize {
+    if window_width >= 1220.0 {
+        3
+    } else if window_width >= 880.0 {
+        2
+    } else {
+        1
+    }
+}
+
 pub fn truncate_text(input: &str, max_chars: usize) -> String {
     let mut chars = input.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();
@@ -554,5 +564,16 @@ mod tests {
             truncate_text("Título muito longo aqui", 12),
             "Título muito…"
         );
+    }
+
+    #[test]
+    fn responsive_grid_columns_adapts_to_window_width() {
+        assert_eq!(responsive_grid_columns(1440.0), 3);
+        assert_eq!(responsive_grid_columns(1280.0), 3);
+        assert_eq!(responsive_grid_columns(1220.0), 3);
+        assert_eq!(responsive_grid_columns(1100.0), 2);
+        assert_eq!(responsive_grid_columns(880.0), 2);
+        assert_eq!(responsive_grid_columns(820.0), 1);
+        assert_eq!(responsive_grid_columns(640.0), 1);
     }
 }

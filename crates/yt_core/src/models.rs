@@ -154,6 +154,72 @@ pub fn parse_tags_input(raw: &str) -> Vec<String> {
     tags
 }
 
+/// Decodes common named (`&amp;`, `&quot;`, `&apos;`, `&lt;`, `&gt;`, `&nbsp;`) and
+/// numeric (`&#39;`, `&#x27;`, etc.) HTML entities in a single pass without double-decoding.
+pub fn decode_html_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_string();
+    }
+
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+
+        // Entity token must end with ';' within a short bounded window (max 12 bytes)
+        let decoded = after_amp
+            .find(';')
+            .filter(|&semi| semi > 0 && semi <= 12)
+            .and_then(|semi| {
+                let entity = &after_amp[..semi];
+                decode_single_entity(entity).map(|ch| (ch, semi))
+            });
+
+        if let Some((ch, semi)) = decoded {
+            out.push(ch);
+            rest = &after_amp[semi + 1..];
+        } else {
+            out.push('&');
+            rest = after_amp;
+        }
+    }
+
+    out.push_str(rest);
+    out
+}
+
+fn decode_single_entity(entity: &str) -> Option<char> {
+    if let Some(num) = entity.strip_prefix('#') {
+        let code = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            num.parse::<u32>().ok()?
+        };
+        if code == 0 {
+            return None;
+        }
+        return char::from_u32(code);
+    }
+
+    match entity {
+        "amp" => Some('&'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "nbsp" => Some(' '),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateVideo {
     pub title: Option<String>,
@@ -706,5 +772,28 @@ mod tests {
         );
         assert!(!new_video.is_favorite);
         assert!(new_video.tags.is_empty());
+    }
+
+    #[test]
+    fn decodes_named_and_numeric_html_entities_without_double_decoding() {
+        assert_eq!(
+            decode_html_entities("Why React js isn&#39;t Talked about Anymore"),
+            "Why React js isn't Talked about Anymore"
+        );
+        assert_eq!(
+            decode_html_entities("Why &quot;React Native Is Slow&quot; Is Completely Outdated"),
+            "Why \"React Native Is Slow\" Is Completely Outdated"
+        );
+        assert_eq!(
+            decode_html_entities("Rust &amp; Iced &lt;0.14&gt; &#x27;OK&#X27;&nbsp;—&#8212;"),
+            "Rust & Iced <0.14> 'OK' ——"
+        );
+        // Must not double-decode `&amp;quot;` into `"`
+        assert_eq!(decode_html_entities("&amp;quot;"), "&quot;");
+        // Malformed / unknown entities pass through intact
+        assert_eq!(
+            decode_html_entities("A & B &unknown; &#; &#xZZ; &#0;"),
+            "A & B &unknown; &#; &#xZZ; &#0;"
+        );
     }
 }

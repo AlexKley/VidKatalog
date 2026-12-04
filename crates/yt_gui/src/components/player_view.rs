@@ -6,7 +6,7 @@ use iced::widget::{
     text_editor, text_input,
 };
 use iced::{Alignment, Color, ContentFit, Element, Length, Padding};
-use yt_core::{ChatMessage, ChatRole, I18n, Video, VideoTranscript};
+use yt_core::{decode_html_entities, ChatMessage, ChatRole, I18n, Video, VideoTranscript};
 
 use crate::app::{chat_input_id, tag_editor_input_id};
 use crate::message::Message;
@@ -398,14 +398,17 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
         .padding([6, 10])
         .style(theme::secondary_button_style);
 
+    let decoded_title = decode_html_entities(&video.title);
+    let decoded_channel = decode_html_entities(&video.channel_title);
+
     let mut header_bar = row![
         back_btn,
         column![
-            text(&video.title)
+            text(decoded_title)
                 .size(TEXT_TITLE)
                 .color(theme::TEXT_PRIMARY),
             if props.is_preview {
-                row![text(&video.channel_title)
+                row![text(decoded_channel)
                     .size(TEXT_META)
                     .color(theme::TEXT_SECONDARY),]
                 .spacing(SPACE_SM)
@@ -425,7 +428,7 @@ pub fn view<'a>(props: PlayerViewProps<'a>) -> Element<'a, Message> {
                 .style(theme::tag_chip_style(props.is_channel_subscribed));
 
                 row![
-                    text(&video.channel_title)
+                    text(decoded_channel)
                         .size(TEXT_META)
                         .color(theme::TEXT_SECONDARY),
                     subscribe_btn,

@@ -4,7 +4,7 @@ use iced::widget::{
     button, column, container, image, mouse_area, pick_list, row, space, stack, text, text_input,
 };
 use iced::{Alignment, ContentFit, Element, Length};
-use yt_core::Video;
+use yt_core::{decode_html_entities, I18n, Video};
 
 use crate::app::tag_editor_input_id;
 use crate::message::Message;
@@ -16,14 +16,18 @@ const LIST_THUMB_WIDTH: f32 = 144.0;
 const LIST_THUMB_HEIGHT: f32 = 81.0;
 
 pub struct VideoCardProps<'a, 'b> {
+    pub i18n: &'a I18n,
     pub video: &'a Video,
     pub folder_options: &'b [FolderOption],
     pub active_tag: Option<&'a str>,
     pub editing_tags: bool,
     pub tag_input: &'a str,
+    pub selection_mode: bool,
+    pub is_selected: bool,
 }
 
 pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
+    let i18n = props.i18n;
     let video = props.video;
     let selected_folder = props
         .folder_options
@@ -32,15 +36,23 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
         .cloned()
         .unwrap_or_else(FolderOption::unfiled);
 
-    let thumb_element = thumbnail_box(video, Length::Fill, Length::Fixed(CARD_THUMB_HEIGHT));
+    let thumb_element = thumbnail_box(
+        video,
+        Length::Fill,
+        Length::Fixed(CARD_THUMB_HEIGHT),
+        props.selection_mode,
+    );
+
+    let decoded_channel = decode_html_entities(&video.channel_title);
+    let decoded_title = decode_html_entities(&video.title);
 
     let channel_line = row![
-        text(truncate_text(&video.channel_title, 26))
+        text(truncate_text(&decoded_channel, 26))
             .size(TEXT_META)
             .color(theme::TEXT_SECONDARY),
         space::horizontal(),
         text(if video.is_favorite {
-            "★ Favorito"
+            i18n.t("card.favorite_label")
         } else {
             ""
         })
@@ -52,12 +64,35 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .width(Length::Fill);
 
-    let title = text(truncate_text(&video.title, 76))
+    let title = text(truncate_text(&decoded_title, 76))
         .size(TEXT_BODY)
         .color(theme::TEXT_PRIMARY)
         .height(Length::Fixed(40.0));
 
-    let mut body = column![thumb_element, channel_line, title].spacing(SPACE_SM);
+    let mut body = column![].spacing(SPACE_SM);
+
+    if props.selection_mode {
+        let select_btn = button(
+            text(if props.is_selected {
+                i18n.t("card.selected")
+            } else {
+                i18n.t("card.select")
+            })
+            .size(TEXT_META)
+            .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::ToggleVideoSelection(video.id.clone()))
+        .padding([4, 10])
+        .width(Length::Fill)
+        .style(if props.is_selected {
+            theme::primary_button_style
+        } else {
+            theme::secondary_button_style
+        });
+        body = body.push(select_btn);
+    }
+
+    body = body.push(thumb_element).push(channel_line).push(title);
 
     if let Some(notes) = video
         .notes
@@ -133,25 +168,37 @@ pub fn card_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> {
         .padding([5, 8])
         .style(theme::danger_icon_button_style);
 
-    let footer = row![
-        play_btn,
-        folder_picker,
+    let primary_row = row![play_btn, folder_picker]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    let secondary_row = row![
         fav_btn,
         notes_btn,
         download_btn,
         open_btn,
-        delete_btn
+        space::horizontal(),
+        delete_btn,
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center)
     .width(Length::Fill);
+
+    let footer = column![primary_row, secondary_row]
+        .spacing(SPACE_XS)
+        .width(Length::Fill);
 
     body = body.push(footer);
 
     container(body)
         .padding(SPACE_MD)
         .width(Length::Fill)
-        .style(theme::card_style)
+        .style(if props.is_selected {
+            theme::selected_card_style
+        } else {
+            theme::card_style
+        })
         .into()
 }
 
@@ -168,14 +215,18 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
         video,
         Length::Fixed(LIST_THUMB_WIDTH),
         Length::Fixed(LIST_THUMB_HEIGHT),
+        props.selection_mode,
     );
 
+    let decoded_title = decode_html_entities(&video.title);
+    let decoded_channel = decode_html_entities(&video.channel_title);
+
     let info = column![
-        text(truncate_text(&video.title, 88))
+        text(truncate_text(&decoded_title, 88))
             .size(TEXT_BODY)
             .color(theme::TEXT_PRIMARY),
         row![
-            text(truncate_text(&video.channel_title, 32))
+            text(truncate_text(&decoded_channel, 32))
                 .size(TEXT_META)
                 .color(theme::TEXT_SECONDARY),
             text(
@@ -252,26 +303,47 @@ pub fn list_row_view<'a>(props: VideoCardProps<'a, '_>) -> Element<'a, Message> 
         .padding([6, 10])
         .style(theme::danger_icon_button_style);
 
-    container(
-        row![
-            thumb,
-            info,
-            play_btn,
-            folder_picker,
-            fav_btn,
-            notes_btn,
-            download_btn,
-            open_btn,
-            copy_btn,
-            delete_btn
-        ]
+    let mut row_items = row![]
         .spacing(SPACE_SM)
         .align_y(Alignment::Center)
-        .width(Length::Fill),
+        .width(Length::Fill);
+
+    if props.selection_mode {
+        let check_btn = button(
+            text(if props.is_selected { "☑" } else { "☐" })
+                .size(TEXT_BODY)
+                .shaping(text::Shaping::Advanced),
+        )
+        .on_press(Message::ToggleVideoSelection(video.id.clone()))
+        .padding([6, 10])
+        .style(if props.is_selected {
+            theme::primary_button_style
+        } else {
+            theme::secondary_button_style
+        });
+        row_items = row_items.push(check_btn);
+    }
+
+    container(
+        row_items
+            .push(thumb)
+            .push(info)
+            .push(play_btn)
+            .push(folder_picker)
+            .push(fav_btn)
+            .push(notes_btn)
+            .push(download_btn)
+            .push(open_btn)
+            .push(copy_btn)
+            .push(delete_btn),
     )
     .padding(SPACE_SM)
     .width(Length::Fill)
-    .style(theme::card_style)
+    .style(if props.is_selected {
+        theme::selected_card_style
+    } else {
+        theme::card_style
+    })
     .into()
 }
 
@@ -348,7 +420,12 @@ fn tags_section<'a>(
     section.into()
 }
 
-fn thumbnail_box<'a>(video: &'a Video, width: Length, height: Length) -> Element<'a, Message> {
+fn thumbnail_box<'a>(
+    video: &'a Video,
+    width: Length,
+    height: Length,
+    selection_mode: bool,
+) -> Element<'a, Message> {
     let base: Element<'a, Message> = match video.local_thumb_path.as_deref() {
         Some(path) if Path::new(path).is_file() => container(
             image(image::Handle::from_path(path))
@@ -403,6 +480,11 @@ fn thumbnail_box<'a>(video: &'a Video, width: Length, height: Length) -> Element
     };
 
     mouse_area(thumb_element)
-        .on_press(Message::PlayVideo(video.id.clone()))
+        .on_press(if selection_mode {
+            Message::ToggleVideoSelection(video.id.clone())
+        } else {
+            Message::PlayVideo(video.id.clone())
+        })
+        .interaction(iced::mouse::Interaction::Pointer)
         .into()
 }

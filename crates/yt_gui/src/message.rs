@@ -12,6 +12,7 @@ use crate::state::{
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    WindowResized(f32),
     SplashTick,
     SplashMinDurationElapsed,
     DismissSplash,
@@ -176,6 +177,12 @@ pub enum Message {
     ExternalOpenFinished(Result<(), String>),
     DeleteVideo(String),
     VideoDeleted(Result<String, String>),
+    ToggleSelectionMode,
+    ToggleVideoSelection(String),
+    SelectAllVisibleVideos,
+    ClearVideoSelection,
+    DeleteSelectedVideos,
+    BulkVideosDeleted(Result<usize, String>),
 
     // Quick URL ingest bar
     QuickUrlChanged(String),
