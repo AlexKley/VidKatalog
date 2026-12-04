@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::error::{CoreError, CoreResult};
-use crate::models::YouTubeVideoMetadata;
+use crate::models::{decode_html_entities, YouTubeVideoMetadata};
 use crate::stream_resolver::resolve_yt_dlp_binary;
 use crate::youtube_url::{
     canonical_video_url, extract_video_id, format_iso8601_duration, is_valid_video_id,
@@ -256,8 +256,8 @@ impl YouTubeClient {
                 Some(YouTubeVideoMetadata {
                     id,
                     url,
-                    title: item.snippet.title,
-                    channel_title: item.snippet.channel_title,
+                    title: decode_html_entities(&item.snippet.title),
+                    channel_title: decode_html_entities(&item.snippet.channel_title),
                     thumbnail_url,
                     duration: None,
                 })
@@ -334,8 +334,8 @@ impl YouTubeClient {
         Ok(YouTubeVideoMetadata {
             id: trimmed.to_string(),
             url,
-            title: payload.title,
-            channel_title: payload.author_name,
+            title: decode_html_entities(&payload.title),
+            channel_title: decode_html_entities(&payload.author_name),
             thumbnail_url,
             duration: None,
         })
@@ -384,8 +384,8 @@ impl YouTubeClient {
         Ok(YouTubeVideoMetadata {
             id: item.id,
             url,
-            title: item.snippet.title,
-            channel_title: item.snippet.channel_title,
+            title: decode_html_entities(&item.snippet.title),
+            channel_title: decode_html_entities(&item.snippet.channel_title),
             thumbnail_url,
             duration,
         })
@@ -498,16 +498,16 @@ fn parse_yt_dlp_search_json(raw_json: &str) -> CoreResult<Vec<YouTubeVideoMetada
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .unwrap_or("Vídeo sem título")
-            .to_string();
+            .map(decode_html_entities)
+            .unwrap_or_else(|| "Vídeo sem título".to_string());
         let channel_title = entry
             .get("channel")
             .or_else(|| entry.get("uploader"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|c| !c.is_empty())
-            .unwrap_or("Canal desconhecido")
-            .to_string();
+            .map(decode_html_entities)
+            .unwrap_or_else(|| "Canal desconhecido".to_string());
         let thumbnail_url = entry
             .get("thumbnails")
             .and_then(Value::as_array)

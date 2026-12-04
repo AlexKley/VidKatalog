@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use iced::widget::{column, container, image, operation, row, text_editor, Id};
 use iced::{clipboard, keyboard, time, window, Element, Length, Subscription, Task, Theme};
 use yt_core::{
-    active_subtitle_at, canonical_video_url, default_downloads_dir,
+    active_subtitle_at, canonical_video_url, decode_html_entities, default_downloads_dir,
     download_audio_for_transcription, download_video_locally,
     ensure_user_locales_dir_with_template, extract_video_id, extract_youtube_subtitles,
     load_saved_youtube_api_key, parse_tags_input, parse_transcript_cues, resolve_stream_url,
@@ -23,8 +23,8 @@ use crate::player::{format_timestamp, VideoPlayer};
 use crate::state::{
     active_section_title, build_channel_list, build_folder_tree, collect_tag_counts,
     folder_breadcrumb, folder_options, is_channel_subscribed, parent_folder_options,
-    visible_videos, AiKeyOption, FolderOption, SearchLanguage, SearchMode, SidePanelTab,
-    StatusBanner, ViewMode, YouTubeSearchItem,
+    responsive_grid_columns, visible_videos, AiKeyOption, FolderOption, SearchLanguage, SearchMode,
+    SidePanelTab, StatusBanner, ViewMode, YouTubeSearchItem,
 };
 use crate::theme;
 
@@ -34,6 +34,7 @@ const DB_FILE_NAME: &str = "library.db";
 const PLAYER_TICK_MS: u64 = 33;
 const SPLASH_DURATION_MS: u64 = 1400;
 const SPLASH_TICK_MS: u64 = 33;
+const DEFAULT_WINDOW_WIDTH: f32 = 1280.0;
 const YOUTUBE_SEARCH_LIMIT: u8 = 21;
 
 pub fn search_input_id() -> Id {
@@ -152,6 +153,8 @@ pub struct App {
     youtube_save_catalog_id: Option<i64>,
     saving_youtube_ids: HashSet<String>,
     view_mode: ViewMode,
+    selection_mode: bool,
+    selected_video_ids: HashSet<String>,
     show_new_folder_form: bool,
     new_folder_parent_id: Option<i64>,
     new_folder_name: String,
@@ -164,6 +167,7 @@ pub struct App {
     active_playback: Option<ActivePlayback>,
     active_modal: Option<ActiveModal>,
     banner: Option<StatusBanner>,
+    window_width: f32,
     show_splash: bool,
     splash_started_at: Instant,
     splash_progress: f32,
@@ -200,6 +204,8 @@ impl App {
             youtube_save_catalog_id: None,
             saving_youtube_ids: HashSet::new(),
             view_mode: ViewMode::Grid,
+            selection_mode: false,
+            selected_video_ids: HashSet::new(),
             show_new_folder_form: false,
             new_folder_parent_id: None,
             new_folder_name: String::new(),
@@ -212,6 +218,7 @@ impl App {
             active_playback: None,
             active_modal: None,
             banner: None,
+            window_width: DEFAULT_WINDOW_WIDTH,
             show_splash: true,
             splash_started_at: Instant::now(),
             splash_progress: 0.08,
@@ -241,7 +248,7 @@ impl App {
                 .find(|v| v.id == playback.video_id)
                 .or(playback.preview_video.as_ref())
             {
-                return format!("VidKatalog — ▶ {}", video.title);
+                return format!("VidKatalog — ▶ {}", decode_html_entities(&video.title));
             }
         }
         if self.search_mode == SearchMode::YouTube {
@@ -283,7 +290,9 @@ impl App {
             .and_then(|playback| playback.player.as_ref())
             .is_some();
 
-        let mut subs = vec![keys];
+        let resize = window::resize_events().map(|(_id, size)| Message::WindowResized(size.width));
+
+        let mut subs = vec![keys, resize];
         if self.show_splash {
             subs.push(
                 time::every(Duration::from_millis(SPLASH_TICK_MS)).map(|_| Message::SplashTick),
@@ -299,6 +308,12 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WindowResized(width) => {
+                if width.is_finite() && width > 0.0 {
+                    self.window_width = width;
+                }
+                Task::none()
+            }
             Message::SplashTick => {
                 if self.show_splash {
                     let elapsed = self.splash_started_at.elapsed().as_secs_f32()
@@ -349,6 +364,8 @@ impl App {
             Message::LibraryReloaded(Ok(snapshot)) => {
                 self.folders = snapshot.folders;
                 self.videos = snapshot.videos;
+                self.selected_video_ids
+                    .retain(|id| self.videos.iter().any(|v| &v.id == id));
                 self.channels = snapshot.channels;
                 self.ai_keys = snapshot.ai_keys;
                 self.sync_selected_ai_key();
@@ -2176,6 +2193,7 @@ impl App {
                     Task::none()
                 };
                 self.videos.retain(|v| v.id != video_id);
+                self.selected_video_ids.remove(&video_id);
                 let Some(db) = self.db.clone() else {
                     return exit_fs;
                 };
@@ -2200,6 +2218,112 @@ impl App {
             }
             Message::VideoDeleted(Err(err)) => {
                 self.set_error(format!("Erro ao excluir vídeo: {err}"));
+                self.reload_library_task()
+            }
+
+            Message::ToggleSelectionMode => {
+                self.selection_mode = !self.selection_mode;
+                if !self.selection_mode {
+                    self.selected_video_ids.clear();
+                }
+                Task::none()
+            }
+            Message::ToggleVideoSelection(video_id) => {
+                self.selection_mode = true;
+                if !self.selected_video_ids.remove(&video_id) {
+                    self.selected_video_ids.insert(video_id);
+                }
+                Task::none()
+            }
+            Message::SelectAllVisibleVideos => {
+                self.selection_mode = true;
+                let visible_ids: Vec<String> = visible_videos(
+                    &self.videos,
+                    self.active_filter,
+                    self.active_channel.as_deref(),
+                    self.active_tag.as_deref(),
+                    &self.search_query,
+                )
+                .into_iter()
+                .map(|video| video.id.clone())
+                .collect();
+                self.selected_video_ids.extend(visible_ids);
+                Task::none()
+            }
+            Message::ClearVideoSelection => {
+                self.selected_video_ids.clear();
+                Task::none()
+            }
+            Message::DeleteSelectedVideos => {
+                let ids: Vec<String> = self.selected_video_ids.drain().collect();
+                self.selection_mode = false;
+                if ids.is_empty() {
+                    return Task::none();
+                }
+
+                let deleted_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let exit_fs = if self
+                    .active_playback
+                    .as_ref()
+                    .is_some_and(|playback| deleted_set.contains(playback.video_id.as_str()))
+                {
+                    self.close_playback_and_exit_fullscreen()
+                } else {
+                    Task::none()
+                };
+
+                if self
+                    .editing_tags_video_id
+                    .as_deref()
+                    .is_some_and(|id| deleted_set.contains(id))
+                {
+                    self.editing_tags_video_id = None;
+                    self.tag_input.clear();
+                }
+
+                self.videos.retain(|v| !deleted_set.contains(v.id.as_str()));
+                if let Some(active_tag) = self.active_tag.as_deref() {
+                    if !self
+                        .videos
+                        .iter()
+                        .any(|video| video.tags.iter().any(|tag| tag == active_tag))
+                    {
+                        self.active_tag = None;
+                    }
+                }
+
+                let Some(db) = self.db.clone() else {
+                    return exit_fs;
+                };
+                let delete_task = Task::perform(
+                    async move {
+                        let deleted = db
+                            .videos()
+                            .delete_many(&ids)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        if let Ok(cache) = ThumbnailCache::default_local() {
+                            for id in &ids {
+                                let _ = cache.evict(id).await;
+                            }
+                        }
+                        Ok(deleted as usize)
+                    },
+                    Message::BulkVideosDeleted,
+                );
+                Task::batch([exit_fs, delete_task])
+            }
+            Message::BulkVideosDeleted(Ok(count)) => {
+                let label = if count == 1 {
+                    "1 vídeo removido da biblioteca.".to_string()
+                } else {
+                    format!("{count} vídeos removidos da biblioteca.")
+                };
+                self.set_info(label);
+                Task::none()
+            }
+            Message::BulkVideosDeleted(Err(err)) => {
+                self.set_error(format!("Erro ao excluir vídeos selecionados: {err}"));
                 self.reload_library_task()
             }
 
@@ -2256,6 +2380,10 @@ impl App {
                     Task::none()
                 } else if self.active_modal.is_some() {
                     self.active_modal = None;
+                    Task::none()
+                } else if self.selection_mode {
+                    self.selection_mode = false;
+                    self.selected_video_ids.clear();
                     Task::none()
                 } else if self.editing_tags_video_id.is_some() {
                     self.editing_tags_video_id = None;
@@ -2611,6 +2739,7 @@ impl App {
             i18n: &self.i18n,
             query: &self.search_query,
             max_results: YOUTUBE_SEARCH_LIMIT,
+            grid_columns: responsive_grid_columns(self.window_width),
             selected_language: self.search_language,
             has_api_key: self.has_youtube_api_key,
             is_searching: self.youtube_searching,
@@ -2654,6 +2783,9 @@ impl App {
             active_tag: self.active_tag.as_deref(),
             all_tags,
             view_mode: self.view_mode,
+            grid_columns: responsive_grid_columns(self.window_width),
+            selection_mode: self.selection_mode,
+            selected_video_ids: &self.selected_video_ids,
             videos: visible,
             folder_options: options,
             editing_tags_video_id: self.editing_tags_video_id.as_deref(),
@@ -4004,5 +4136,89 @@ mod tests {
         let _ = app3.update(Message::DatabaseReady(Err("mock".to_string())));
         let _ = app3.update(Message::EscapePressed);
         assert!(!app3.show_splash);
+
+        // Window resize updates responsive grid column width safely
+        assert_eq!(responsive_grid_columns(app3.window_width), 3);
+        let _ = app3.update(Message::WindowResized(1024.0));
+        assert_eq!(responsive_grid_columns(app3.window_width), 2);
+        let _ = app3.update(Message::WindowResized(780.0));
+        assert_eq!(responsive_grid_columns(app3.window_width), 1);
+        let _ = app3.update(Message::WindowResized(f32::NAN));
+        assert_eq!(responsive_grid_columns(app3.window_width), 1);
+    }
+
+    #[test]
+    fn multi_video_selection_and_bulk_delete_workflow() {
+        let (mut app, _) = App::boot();
+        app.show_splash = false;
+        app.videos.push(Video {
+            id: "sel_vid_001".to_string(),
+            url: "https://www.youtube.com/watch?v=sel_vid_001".to_string(),
+            title: "Why React isn&#39;t &quot;dead&quot;".to_string(),
+            channel_title: "Dev &amp; Co".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("5:00".to_string()),
+            is_favorite: false,
+            folder_id: None,
+            notes: None,
+            tags: vec!["react".to_string()],
+            created_at: "2026-12-04 00:00:00".to_string(),
+        });
+        app.videos.push(Video {
+            id: "sel_vid_002".to_string(),
+            url: "https://www.youtube.com/watch?v=sel_vid_002".to_string(),
+            title: "Rust Async".to_string(),
+            channel_title: "Rustacean".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("8:00".to_string()),
+            is_favorite: true,
+            folder_id: None,
+            notes: None,
+            tags: vec!["rust".to_string()],
+            created_at: "2026-12-04 00:00:01".to_string(),
+        });
+        app.videos.push(Video {
+            id: "sel_vid_003".to_string(),
+            url: "https://www.youtube.com/watch?v=sel_vid_003".to_string(),
+            title: "SQLite WAL".to_string(),
+            channel_title: "DB Weekly".to_string(),
+            thumbnail_url: None,
+            local_thumb_path: None,
+            duration: Some("12:00".to_string()),
+            is_favorite: false,
+            folder_id: None,
+            notes: None,
+            tags: vec!["sqlite".to_string()],
+            created_at: "2026-12-04 00:00:02".to_string(),
+        });
+
+        // Window title decodes HTML entities for already-saved videos
+        let _ = app.update(Message::PlayVideo("sel_vid_001".to_string()));
+        assert_eq!(app.title(), "VidKatalog — ▶ Why React isn't \"dead\"");
+        let _ = app.update(Message::ClosePlayer);
+
+        // Enter selection mode, toggle, select all visible, clear, and Esc exit
+        let _ = app.update(Message::ToggleSelectionMode);
+        assert!(app.selection_mode);
+        let _ = app.update(Message::SelectAllVisibleVideos);
+        assert_eq!(app.selected_video_ids.len(), 3);
+        let _ = app.update(Message::ClearVideoSelection);
+        assert!(app.selected_video_ids.is_empty());
+        let _ = app.update(Message::EscapePressed);
+        assert!(!app.selection_mode);
+
+        // Select 2 videos and bulk delete them optimistically
+        let _ = app.update(Message::ToggleVideoSelection("sel_vid_001".to_string()));
+        let _ = app.update(Message::ToggleVideoSelection("sel_vid_003".to_string()));
+        assert!(app.selection_mode);
+        assert_eq!(app.selected_video_ids.len(), 2);
+
+        let _ = app.update(Message::DeleteSelectedVideos);
+        assert!(!app.selection_mode);
+        assert!(app.selected_video_ids.is_empty());
+        assert_eq!(app.videos.len(), 1);
+        assert_eq!(app.videos[0].id, "sel_vid_002");
     }
 }
